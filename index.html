@@ -3498,8 +3498,6 @@
     document.getElementById("fabShareBtn").addEventListener("click", async () => {
       const shareUrl = (config.google && config.google.publicUrl) || window.location.href;
       const shareData = {
-        title: "김진현 김윤지 결혼합니다.",
-        text: "2027년 4월 25일 일요일 오후 12시 30분\n퀸벨호텔 3층 프라임홀",
         url: shareUrl
       };
       if (navigator.share) {
