@@ -2534,18 +2534,11 @@
         <div class="contact-row">
           <div><strong>${escapeHtml(label)}</strong> <span style="margin-left:4px;">${escapeHtml(name)}</span></div>
           <div class="contact-btns">
-            <button type="button" class="contact-action" onclick="launchPhoneScheme('tel', '${escapeHtml(cleanPhone)}')">전화</button>
-            <button type="button" class="contact-action" onclick="launchPhoneScheme('sms', '${escapeHtml(cleanPhone)}')">문자</button>
+            <a class="contact-action" href="tel:${escapeHtml(cleanPhone)}">전화</a>
+            <a class="contact-action" href="sms:${escapeHtml(cleanPhone)}">문자</a>
           </div>
         </div>
       `;
-    }
-    function launchPhoneScheme(scheme, phone) {
-      if (!phone) {
-        showToast("등록된 전화번호가 없습니다.");
-        return;
-      }
-      window.location.href = `${scheme}:${phone}`;
     }
 
     function renderCalendar(year, month, day) {
