@@ -2471,7 +2471,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
       </section>
 
       <!-- 4. Location -->
-      <section id="sec-location" class="section">
+      <section id="sec-location" class="section" style="">
         <div class="section-eyebrow">Location</div>
         <h2 class="section-title">오시는 길</h2>
         <div id="venueNameText" class="venue-name">퀸벨호텔<div style="font-size:0.9rem;font-weight:500;margin-top:2px;">3층 프라임홀</div></div>
@@ -4694,16 +4694,21 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
     const isEditQuery = new URLSearchParams(window.location.search).get("edit") === "1";
     if (!isEditQuery) {
       const locSection = document.getElementById("sec-location");
-      if (locSection && "IntersectionObserver" in window) {
-        const rsvpScrollObserver = new IntersectionObserver(entries => {
-          entries.forEach(entry => {
-            if (entry.isIntersecting) {
-              showRsvpPopupOnce();
-              rsvpScrollObserver.disconnect();
-            }
-          });
-        }, { threshold: 0.15 });
-        rsvpScrollObserver.observe(locSection);
+      if (locSection) {
+        const checkRsvpOnScroll = () => {
+          if (rsvpPopupShown) {
+            window.removeEventListener("scroll", checkRsvpOnScroll);
+            return;
+          }
+          // Only trigger after the user has actually scrolled down past the hero/greeting
+          if (window.scrollY < 500) return;
+          const rect = locSection.getBoundingClientRect();
+          if (rect.top <= window.innerHeight * 0.72) {
+            showRsvpPopupOnce();
+            window.removeEventListener("scroll", checkRsvpOnScroll);
+          }
+        };
+        window.addEventListener("scroll", checkRsvpOnScroll, { passive: true });
       }
     }
 
