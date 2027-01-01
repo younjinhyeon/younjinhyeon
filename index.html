@@ -1,0 +1,4676 @@
+<!DOCTYPE html>
+<html lang="ko"><head><script data-bard-client-injected="true">
+  document.addEventListener('input', (event) => {
+    if (event.target && (event.target.isContentEditable || event.target.hasAttribute('contenteditable'))) {
+      const clonedDoc = document.cloneNode(true);
+      const injectedScripts = clonedDoc.querySelectorAll('[data-bard-client-injected="true"]');
+      injectedScripts.forEach(el => el.remove());
+      window.parent.postMessage({
+        type: 'inlineEdit',
+        html: '<!DOCTYPE html>\n' + clonedDoc.documentElement.outerHTML
+      }, '*');
+    }
+  });
+</script><script data-bard-client-injected="true">(function(){'use strict';window.addEventListener("message",a=>{a.data&&a.data.type==="SUPPLEMENTAL_DATA_UPDATE"&&window.dispatchEvent(new CustomEvent("supplementaldataupdate",{detail:a.data.data}))});}).call(this);
+</script><script data-bard-client-injected="true">(function() {
+  const SCROLL_KEYS = new Set([
+    'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+    ' ', 'Spacebar', 'PageUp', 'PageDown', 'Home', 'End',
+  ]);
+  const HORIZONTAL_KEYS = new Set(['ArrowLeft', 'ArrowRight']);
+
+  function isTextEntryTarget(target) {
+    if (!target) return false;
+    const tagName = target.tagName;
+    return tagName === 'INPUT' || tagName === 'TEXTAREA' ||
+        tagName === 'SELECT' || target.isContentEditable === true;
+  }
+
+  // An element absorbs the key only if it both overflows on the axis being
+  // scrolled and is configured to scroll on that axis. The cheap dimension
+  // test runs first because getComputedStyle forces a style recalc, and this
+  // runs on every keypress. Each axis is read from its own longhand: the
+  // 'overflow' shorthand serializes as two values when the axes differ, which
+  // is the common 'overflow-x: hidden; overflow-y: auto' pane.
+  function canScroll(node, horizontal) {
+    const overflows = horizontal ? node.scrollWidth > node.clientWidth
+                                 : node.scrollHeight > node.clientHeight;
+    if (!overflows) return false;
+    const style = window.getComputedStyle(node);
+    const overflow = horizontal ? style.overflowX : style.overflowY;
+    return overflow === 'auto' || overflow === 'scroll';
+  }
+
+  // Walks up from the event target so nested scrollers keep their behavior.
+  // <body> is included because pages that pin the root height make it the
+  // scroll container.
+  function hasScrollableAncestor(target, horizontal) {
+    let node = target;
+    while (node && node !== document.documentElement) {
+      if (canScroll(node, horizontal)) return true;
+      node = node.parentElement;
+    }
+    return false;
+  }
+
+  function rootCanScroll(horizontal) {
+    const scroller = document.scrollingElement || document.documentElement;
+    if (!scroller) return false;
+    // Tolerate a pixel of rounding so subpixel layouts do not look scrollable.
+    return horizontal ? scroller.scrollWidth > window.innerWidth + 1
+                      : scroller.scrollHeight > window.innerHeight + 1;
+  }
+
+  window.addEventListener('keydown', function(event) {
+    if (!SCROLL_KEYS.has(event.key)) return;
+    if (event.defaultPrevented) return;
+    // Alt and Meta turn arrows into browser history navigation, and Ctrl is
+    // reserved for shortcuts, so none of them are scroll intent.
+    if (event.altKey || event.metaKey || event.ctrlKey) return;
+
+    const target = event.target;
+    if (isTextEntryTarget(target)) return;
+
+    // Anything that can still absorb the scroll gets to keep it.
+    const horizontal = HORIZONTAL_KEYS.has(event.key);
+    if (rootCanScroll(horizontal)) return;
+    if (hasScrollableAncestor(target, horizontal)) return;
+
+    event.preventDefault();
+  }, {capture: true, passive: false});
+})();</script><script data-bard-client-injected="true">
+let realOriginalGetUserMedia = null;
+if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+  realOriginalGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+}
+
+(function() {
+  if (navigator.mediaDevices && navigator.mediaDevices.__proto__) {
+    try {
+      Object.defineProperty(navigator.mediaDevices.__proto__, 'getUserMedia', {
+        get: function() {
+          return undefined; // Or throw an error
+        },
+        configurable: false
+      });
+    } catch (error) {
+      console.error("Error defining prototype getter:", error);
+    }
+  }
+})();
+
+(function() {
+  const pendingMediaResolvers = {};
+  let nextMediaPromiseId = 0;
+
+  function requestMediaPermissions(constraints) {
+    const mediaPromiseId = nextMediaPromiseId++;
+    const promise = new Promise((resolve, reject) => {
+      pendingMediaResolvers[mediaPromiseId] = (granted) => {
+        delete pendingMediaResolvers[mediaPromiseId];
+        resolve(granted);
+      };
+    });
+
+    window.parent.postMessage({
+      type: 'requestMediaPermission',
+      constraints: constraints,
+      promiseId: mediaPromiseId,
+    }, '*');
+
+    return promise;
+  }
+
+  let originalGetUserMedia = realOriginalGetUserMedia;
+
+  function interceptGetUserMedia() {
+    if (navigator.mediaDevices) {
+      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+        value: function(constraints) {
+          return requestMediaPermissions(constraints).then((granted) => {
+            if (granted) {
+              if (originalGetUserMedia) {
+                return originalGetUserMedia(constraints);
+              } else {
+                throw new Error("Original getUserMedia not available.");
+              }
+            } else {
+              throw new DOMException('Permission denied', 'NotAllowedError');
+            }
+          });
+        },
+        writable: false,
+        configurable: false
+      });
+    }
+  }
+
+  interceptGetUserMedia();
+
+  const observer = new MutationObserver(function(mutationsList, observer) {
+    for (const mutation of mutationsList) {
+      if (mutation.type === 'reconfigured' && mutation.name === 'getUserMedia' && mutation.object === navigator.mediaDevices) {
+        interceptGetUserMedia();
+      } else if (mutation.type === 'attributes' && mutation.attributeName === 'getUserMedia' && mutation.target === navigator.mediaDevices) {
+        interceptGetUserMedia();
+      } else if (mutation.type === 'childList' && mutation.addedNodes) {
+        mutation.addedNodes.forEach(node => {
+          if (node === navigator.mediaDevices) {
+            interceptGetUserMedia();
+          }
+        });
+      }
+    }
+  });
+
+  function interceptSpeechRecognition() {
+    if (!window.SpeechRecognition && !window.webkitSpeechRecognition) {
+      return;
+    }
+
+    const OriginalSpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+    const SpeechRecognitionWrapper = function(...args) {
+      const recognizer = new OriginalSpeechRecognition(...args);
+      const originalStart = recognizer.start.bind(recognizer);
+
+      recognizer.start = function() {
+        requestMediaPermissions({ audio: true }).then(granted => {
+          if (granted) {
+            originalStart();
+          } else {
+            const errorEvent = new SpeechRecognitionErrorEvent('error');
+            errorEvent.error = 'not-allowed'; // This is the standard error for permission denial.
+            recognizer.dispatchEvent(errorEvent);
+          }
+        });
+      };
+
+      return recognizer;
+    };
+
+    SpeechRecognitionWrapper.prototype = OriginalSpeechRecognition.prototype;
+    SpeechRecognitionWrapper.prototype.constructor = SpeechRecognitionWrapper;
+
+    if (window.SpeechRecognition) {
+      window.SpeechRecognition = SpeechRecognitionWrapper;
+    }
+    if (window.webkitSpeechRecognition) {
+      window.webkitSpeechRecognition = SpeechRecognitionWrapper;
+    }
+  }
+
+  interceptSpeechRecognition();
+
+  window.addEventListener('message', function(event) {
+    if (event.data) {
+      if (event.data.type === 'resolveMediaPermission') {
+        const { promiseId, granted } = event.data;
+        if (pendingMediaResolvers[promiseId]) {
+          pendingMediaResolvers[promiseId](granted);
+        }
+      }
+    }
+  });
+
+})();</script><script ws-interception-config="{&quot;parentOrigin&quot;:&quot;https://gemini.google.com&quot;,&quot;proxiedDomains&quot;:[]}" data-bard-client-injected="true">(function(){'use strict';var u=typeof Object.defineProperties=="function"?Object.defineProperty:function(b,d,e){if(b==Array.prototype||b==Object.prototype)return b;b[d]=e.value;return b};function v(b){b=["object"==typeof globalThis&&globalThis,b,"object"==typeof window&&window,"object"==typeof self&&self,"object"==typeof global&&global];for(var d=0;d<b.length;++d){var e=b[d];if(e&&e.Math==Math)return e}throw Error("Cannot find global object");}var w=v(this);
+function y(b,d){if(d)a:{var e=w;b=b.split(".");for(var h=0;h<b.length-1;h++){var k=b[h];if(!(k in e))break a;e=e[k]}b=b[b.length-1];h=e[b];d=d(h);d!=h&&d!=null&&u(e,b,{configurable:!0,writable:!0,value:d})}}function z(b){function d(h){return b.next(h)}function e(h){return b.throw(h)}return new Promise(function(h,k){function m(n){n.done?h(n.value):Promise.resolve(n.value).then(d,e).then(m,k)}m(b.next())})}y("globalThis",function(b){return b||w});/*
+
+ Copyright The Closure Library Authors.
+ SPDX-License-Identifier: Apache-2.0
+*/
+function A(b,d){function e(){}e.prototype=d.prototype;b.i=d.prototype;b.prototype=new e;b.prototype.constructor=b;b.h=function(h,k,m){for(var n=Array(arguments.length-2),p=2;p<arguments.length;p++)n[p-2]=arguments[p];return d.prototype[k].apply(h,n)}};function B(b,d,e="*"){function h(a){if(typeof a==="string")return F.encode(a).buffer;if(a instanceof ArrayBuffer)return a.slice(0);if(ArrayBuffer.isView(a))return a.buffer.slice(a.byteOffset,a.byteOffset+a.byteLength);throw Error("Invalid data type");}function k(a){a=h(a);var f={type:"send",data:new Uint8Array(a)},g;(g=r)==null||g.postMessage(f,[a])}function m(){if(!r)throw Error("Data port not captured yet.");r.onmessage=a=>{if(a.data.type==="message"){a=new MessageEvent("message",{data:G.decode(a.data.data)});
+let f;(f=c.onmessage)==null||f.call(c,a);c.dispatchEvent(a)}}}function n(){if(!t)throw Error("Control port not captured yet.");t.onmessage=a=>{switch(a.data.type){case "open":l=1;var f=new Event("open"),g;(g=c.onopen)==null||g.call(c,f);c.dispatchEvent(f);q.forEach(H=>{k(H)});q=[];break;case "close":g=a.data;l=3;g=new CloseEvent("close",{code:g.code,reason:g.reason,wasClean:g.wasClean});(f=c.onclose)==null||f.call(c,g);c.dispatchEvent(g);break;case "error":l=3;f=new Event("error");let x;(x=c.onerror)==
+null||x.call(c,f);c.dispatchEvent(f)}}}function p(a){return z(function*(){var f=new MessageChannel;t=f.port1;var g=new MessageChannel;r=g.port1;n();m();window.parent.postMessage({type:"websocket_open",portOrdering:["control","data"],url:b,protocols:a||[],connectionId:I},e,[f.port2,g.port2])}())}var c=Reflect.construct(EventTarget,[],new.target);c.CONNECTING=0;c.OPEN=1;c.CLOSING=2;c.CLOSED=3;c.url=b;c.binaryType="arraybuffer";c.protocol="";c.extensions="";var l=0,t=null,r=null,q=[],F=new TextEncoder,
+G=new TextDecoder;c.onopen=null;c.onmessage=null;c.onclose=null;c.onerror=null;Object.defineProperty(c,"readyState",{get:()=>l,enumerable:!0,configurable:!0});Object.defineProperty(c,"bufferedAmount",{get:()=>{var a=0;q.forEach(f=>{a+=typeof f==="string"?f.length:f.byteLength});return a},enumerable:!0,configurable:!0});var I=function(){var a;return((a=globalThis.crypto)==null?0:a.randomUUID)?globalThis.crypto.randomUUID():"xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,f=>{var g=Math.random()*
+16|0;return(f==="x"?g:g&3|8).toString(16)})}();c.send=a=>{if(l===1)a instanceof Blob?a.arrayBuffer().then(f=>{k(f)}):k(a);else if(l===0)if(typeof a==="string")q.push(a);else if(a instanceof ArrayBuffer||ArrayBuffer.isView(a))q.push(h(a));else throw Error("Sending Blob is not supported before the connection is open.");else console.debug("WebSocket send called in CLOSING or CLOSED state; ignored.")};c.close=(a=1E3,f="")=>{if(l!==2&&l!==3){l=2;a={type:"close",code:a,reason:f,wasClean:a===1E3};var g;
+(g=t)==null||g.postMessage(a)}};Promise.resolve().then(()=>p(d));return c}A(B,EventTarget);var C=document.currentScript,D=C==null?void 0:C.getAttribute("ws-interception-config");if(!D)throw Error("WebSocket Interceptor: Missing ws-interception-config attribute in the script tag.");var E=JSON.parse(D);if(!E.parentOrigin||typeof E.parentOrigin!=="string")throw Error("WebSocket Interceptor: Invalid parentOrigin in ws-interception-config");
+(function(b){var d=Object.getOwnPropertyDescriptor(window,"WebSocket");if(!d||d.writable||d.configurable)d=Object.assign(function(e,h){try{let k=(new URL(e)).hostname;if(b.proxiedDomains.some(m=>k===m||k.endsWith(`.${m}`)))return new B(e,h,b.parentOrigin)}catch(k){throw window.parent.postMessage({type:"websocket_blocked",url:e,reason:"blocked_invalid_url"},b.parentOrigin),new DOMException(`WebSocket connection to '${e}' is not allowed in Canvas.`,"SecurityError");}window.parent.postMessage({type:"websocket_blocked",
+url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMException(`WebSocket connection to '${e}' is not allowed in Canvas.`,"SecurityError");},{CONNECTING:0,OPEN:1,CLOSING:2,CLOSED:3}),Object.defineProperty(window,"WebSocket",{value:d,writable:!1,configurable:!1})})({proxiedDomains:E.proxiedDomains||[],parentOrigin:E.parentOrigin});}).call(this);
+</script><script data-bard-client-injected="true">((function(modelInformation) {
+  const originalFetch = window.fetch;
+  // TODO: b/421908508 - Move these out of the script and match all generative AI model calls.
+  let googleLlmBaseApiUrls = [
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.textModelName + ':streamGenerateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.textModelName + ':generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageModelName + ':predict',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageModelName + ':predictLongRunning',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageEditModelName + ':generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageTransformModelName + ':generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.videoModelName + ':predict',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.videoModelName + ':predictLongRunning',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.ttsModelName + ':generateContent',
+  ];
+  modelInformation.deprecatedTextModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+    );
+  });
+  modelInformation.deprecatedImageModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':predict',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':predictLongRunning',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+    );
+  });
+  modelInformation.deprecatedGenerateImageModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+    );
+  });
+  modelInformation.deprecatedImageTransformModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+    );
+  });
+
+  const pendingFetchResolvers = {};
+  let nextPromiseId = 0;
+
+  function handleStringInput(input, optionsArgument) {
+    const actualUrl = input;
+    const fetchCallArgs = [actualUrl, optionsArgument];
+    const effectiveOptions = optionsArgument || {};
+    const bodyForApiKeyCheck = effectiveOptions.body;
+    const bodyForPostMessage = effectiveOptions.body;
+    return { actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage };
+  }
+
+  function handleRequestInput(input, optionsArgument) {
+    const actualUrl = input.url;
+    const fetchCallArgs = [input, optionsArgument];
+    const effectiveOptions = { method: input.method, headers: new Headers(input.headers) };
+    let bodyForApiKeyCheck;
+    let bodyForPostMessage;
+
+    if (optionsArgument) {
+      if (optionsArgument.method) effectiveOptions.method = optionsArgument.method;
+      if (optionsArgument.headers) effectiveOptions.headers = new Headers(optionsArgument.headers);
+      if ('body' in optionsArgument) {
+        bodyForApiKeyCheck = optionsArgument.body;
+        bodyForPostMessage = optionsArgument.body;
+      } else {
+        bodyForApiKeyCheck = undefined;
+        bodyForPostMessage = input.body;
+      }
+    } else {
+      bodyForApiKeyCheck = undefined;
+      bodyForPostMessage = input.body;
+    }
+    return { actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage };
+  }
+
+  window.fetch = function(input, optionsArgument) {
+    let actualUrl;
+    let fetchCallArgs;
+    let effectiveOptions = {};
+    let bodyForApiKeyCheck;
+    let bodyForPostMessage;
+
+    if (typeof input === 'string') {
+      ({actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage} = handleStringInput(input, optionsArgument));
+    } else if (input instanceof Request) {
+      ({actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage} = handleRequestInput(input, optionsArgument));
+    } else {
+      return originalFetch.apply(window, [input, optionsArgument]);
+    }
+
+    effectiveOptions.method = effectiveOptions.method || 'GET';
+    if (!effectiveOptions.headers) {
+      effectiveOptions.headers = new Headers();
+    }
+
+
+    if (typeof actualUrl === 'string' && googleLlmBaseApiUrls.some((url) => actualUrl.startsWith(url))) {
+      let apiKeyIsNull = true;
+
+      const regex = new RegExp("models/([^:]+)");
+      const modelNameMatch = actualUrl.match(regex);
+      const modelName = modelNameMatch ? modelNameMatch[1] : 'unspecified';
+
+
+      try {
+        const urlObject = new URL(actualUrl);  // Use URL object for robust parsing
+        const apiKeyParam = urlObject.searchParams.get('key');
+        if (apiKeyParam) {
+          apiKeyIsNull = false;
+        }
+      } catch (e) {
+        // Continue checks even if URL parsing fails
+      }
+
+      if (apiKeyIsNull && effectiveOptions.headers) {
+        const h = new Headers(effectiveOptions.headers);
+        const apiKeyHeaderValue = h.get('X-API-Key') || h.get('x-api-key');
+        if (apiKeyHeaderValue) {
+          apiKeyIsNull = false;
+          return originalFetch.apply(window, fetchCallArgs);
+        }
+      }
+
+      if (apiKeyIsNull && effectiveOptions.method && ['POST', 'PUT', 'PATCH'].includes(effectiveOptions.method.toUpperCase()) && typeof bodyForApiKeyCheck === 'string') {
+        try {
+          const bodyData = JSON.parse(bodyForApiKeyCheck);
+          if (bodyData && bodyData.apiKey) {
+            apiKeyIsNull = false;
+            return originalFetch.apply(window, fetchCallArgs);
+          }
+        } catch (e) {
+          // Ignore JSON parsing errors
+        }
+      }
+
+      if(apiKeyIsNull) {
+        const promiseId = nextPromiseId++;
+        const promise = new Promise((resolve) => {
+          pendingFetchResolvers[promiseId] = (resolvedResponse) => {
+            delete pendingFetchResolvers[promiseId];
+            resolve(resolvedResponse);
+          };
+        });
+
+        let serializedBodyForPostMessage;
+        if (typeof bodyForPostMessage === 'string' || bodyForPostMessage == null) {
+            serializedBodyForPostMessage = bodyForPostMessage;
+        } else if (bodyForPostMessage instanceof ReadableStream) {
+            serializedBodyForPostMessage = null;
+        } else {
+            try {
+                serializedBodyForPostMessage = JSON.stringify(bodyForPostMessage);
+            } catch (e) {
+                serializedBodyForPostMessage = null;
+            }
+        }
+
+        const messageOptions = {
+            method: effectiveOptions.method,
+            headers: Object.fromEntries(new Headers(effectiveOptions.headers).entries()),
+            body: serializedBodyForPostMessage
+        };
+
+        window.parent.postMessage({
+          type: 'requestFetch',
+          url: actualUrl,
+          modelName: modelName,
+          options: messageOptions,
+          promiseId: promiseId,
+        }, '*');
+
+        return promise;
+      }
+      return originalFetch.apply(window, fetchCallArgs);
+    }
+    return originalFetch.apply(window, fetchCallArgs);
+  };
+
+  window.addEventListener('message', function(event) {
+    if (event.data && event.data.type === 'resolveFetch') {
+      const { promiseId, response } = event.data;
+      if (pendingFetchResolvers[promiseId]) {
+        try {
+          const reconstructedResponse = new Response(response.body, {
+            status: response.status,
+            statusText: response.statusText,
+            headers: new Headers(response.headers),
+          });
+          pendingFetchResolvers[promiseId](reconstructedResponse);
+        } catch (error) {
+          pendingFetchResolvers[promiseId](new Response(null, { status: 500, statusText: "Interceptor Response Reconstruction Error" }));
+        }
+      }
+    }
+  });
+
+}))({"textModelName":"gemini-3.5-flash-lite","imageModelName":"imagen-4.0-generate-001","imageEditModelName":"gemini-3.1-flash-image","imageTransformModelName":"gemini-3-pro-image","videoModelName":"veo-2.0-generate-001","ttsModelName":"gemini-2.5-flash-preview-tts","deprecatedTextModelNames":["gemini-2.0-flash","gemini-2.5-flash","gemini-2.5-flash-preview-04-17","gemini-2.5-flash-preview-05-20","gemini-2.5-flash-preview-09-2025","gemini-3-flash-preview","gemini-3.8-flash"],"deprecatedImageModelNames":["imagen-3.0-generate-001","imagen-3.0-generate-002"],"deprecatedGenerateImageModelNames":["gemini-2.5-flash-image-preview","gemini-2.5-flash-image","gemini-3.1-flash-image-preview"],"deprecatedImageTransformModelNames":["gemini-3-pro-image-preview-11-2025"]})</script><script data-bard-client-injected="true">(function() {
+  const OVERLAY_SELECTOR =
+    'dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="combobox"]';
+
+  function isVisibleOverlay(element) {
+    if (element.closest('[hidden], [aria-hidden="true"], [inert]')) {
+      return false;
+    }
+    if (window.getComputedStyle(element).visibility === 'hidden') {
+      return false;
+    }
+    for (let cur = element; cur; cur = cur.parentElement) {
+      if (window.getComputedStyle(cur).display === 'none') {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function hasOpenOverlay() {
+    const candidates = document.querySelectorAll(OVERLAY_SELECTOR);
+    for (let i = 0; i < candidates.length; i++) {
+      if (isVisibleOverlay(candidates[i])) {
+        return true;
+      }
+    }
+    try {
+      if (document.querySelector('[popover]:popover-open')) {
+        return true;
+      }
+    } catch (e) {
+      // Ignore engines that do not support :popover-open.
+    }
+    return false;
+  }
+
+  function isNonEmptySearchInput(target) {
+    return (
+      Boolean(target) &&
+      target.tagName === 'INPUT' &&
+      typeof target.type === 'string' &&
+      target.type.toLowerCase() === 'search' &&
+      typeof target.value === 'string' &&
+      target.value.length > 0
+    );
+  }
+
+  function shouldIgnoreEscape(event) {
+    return (
+      event.key !== 'Escape' ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      event.isComposing ||
+      event.repeat ||
+      event.keyCode === 229 ||
+      isNonEmptySearchInput(event.target)
+    );
+  }
+
+  let shouldIgnoreCaptureState = false;
+
+  window.addEventListener(
+    'keydown',
+    function(event) {
+      if (event.key === 'Escape') {
+        shouldIgnoreCaptureState =
+          hasOpenOverlay() || isNonEmptySearchInput(event.target);
+      }
+    },
+    {capture: true},
+  );
+
+  window.addEventListener('keydown', function(event) {
+    if (
+      shouldIgnoreEscape(event) ||
+      event.defaultPrevented ||
+      shouldIgnoreCaptureState
+    ) {
+      return;
+    }
+    const wasBlockedOnCapture = shouldIgnoreCaptureState;
+    queueMicrotask(function() {
+      if (event.defaultPrevented || wasBlockedOnCapture) {
+        return;
+      }
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({'type': 'escapeKey'}, '*');
+      }
+    });
+  });
+})();</script><script data-bard-client-injected="true">(function() {
+  function normalizeSlug(str) {
+    try {
+      return str
+        .trim()
+        .toLowerCase()
+        .replace(/[^p{L}p{N}s_-]/gu, '')
+        .replace(/s+/g, '-');
+    } catch (e) {
+      return str
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9s_-]/g, '')
+        .replace(/s+/g, '-');
+    }
+  }
+
+  function findTargetElement(hash) {
+    if (!hash || hash === '#') {
+      return null;
+    }
+    const rawId = hash.startsWith('#') ? hash.slice(1) : hash;
+    let decodedId = rawId;
+    try {
+      decodedId = decodeURIComponent(rawId);
+    } catch (e) {
+      // Ignore URI malformed errors.
+    }
+
+    // 1. Direct ID match (raw and decoded).
+    let target = document.getElementById(rawId) || document.getElementById(decodedId);
+    if (target) {
+      return target;
+    }
+
+    // 2. Name attribute match (<a name="...">).
+    try {
+      if (typeof CSS !== 'undefined' && CSS.escape) {
+        target =
+          document.querySelector('[name="' + CSS.escape(rawId) + '"]') ||
+          document.querySelector('[name="' + CSS.escape(decodedId) + '"]');
+      } else {
+        const namedElements = document.getElementsByName(rawId);
+        if (namedElements && namedElements.length > 0) {
+          return namedElements[0];
+        }
+      }
+    } catch (e) {
+      // Ignore querySelector syntax errors.
+    }
+    if (target) {
+      return target;
+    }
+
+    // 3. Match heading text by slug (for Markdown TOCs where headings lack explicit IDs).
+    const targetSlug = normalizeSlug(decodedId);
+    if (targetSlug) {
+      for (const heading of document.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
+        if (normalizeSlug(heading.textContent || '') === targetSlug) {
+          return heading;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  document.addEventListener('click', function(event) {
+    const target = event.target;
+    const anchor = target && typeof target.closest === 'function' ? target.closest('a') : null;
+    if (!anchor) {
+      return;
+    }
+
+    const href = anchor.getAttribute('href');
+    if (
+      !href ||
+      href.trim().toLowerCase().startsWith('javascript:') ||
+      anchor.hasAttribute('download')
+    ) {
+      return;
+    }
+
+    // Check if the link is an in-page hash / anchor link.
+    if (href.startsWith('#')) {
+      event.preventDefault();
+      const targetElement = findTargetElement(href);
+      if (targetElement) {
+        targetElement.scrollIntoView({behavior: 'smooth', block: 'start'});
+      }
+      return;
+    }
+
+    // Check if the URL has the same origin/pathname but with a hash.
+    try {
+      const url = new URL(anchor.href, window.location.href);
+      if (
+        url.hash &&
+        url.origin === window.location.origin &&
+        url.pathname === window.location.pathname
+      ) {
+        event.preventDefault();
+        const targetElement = findTargetElement(url.hash);
+        if (targetElement) {
+          targetElement.scrollIntoView({behavior: 'smooth', block: 'start'});
+        }
+        return;
+      }
+    } catch (e) {
+      // Fall through if URL parsing fails.
+    }
+
+    // For all external or full navigation links, prevent iframe-level navigation
+    // (which breaks in AGSA WebView or sandboxed iframes) and ensure they open
+    // safely in a new tab/window.
+    if (anchor.target !== '_blank') {
+      event.preventDefault();
+      window.open(anchor.href, '_blank', 'noopener,noreferrer');
+    }
+  }, {capture: true});
+})();</script><script data-bard-client-injected="true">(function(){'use strict';function a(){window.parent.postMessage({type:"interaction"},"*")}window.addEventListener("click",a,{capture:!0,passive:!0});window.addEventListener("touchstart",a,{capture:!0,passive:!0});window.addEventListener("keydown",a,{capture:!0,passive:!0});}).call(this);
+</script><script data-bard-client-injected="true">(function() {
+  const originalConsoleLog = console.log;
+  const originalConsoleError = console.error;
+
+    /**
+   * Normalizes an error event or a promise rejection reason into a structured error object.
+   * @param {*} errorEventOrReason The error object or reason.
+   * @return {object} Structured error data { message, name, stack }.
+   */
+  function getErrorObject(errorEventOrReason) {
+    if (errorEventOrReason instanceof Error) {
+      return {
+        message: errorEventOrReason.message,
+        name: errorEventOrReason.name,
+        stack: errorEventOrReason.stack,
+      };
+    }
+    // Fallback for non-Error objects.
+    try {
+      return {
+        message: JSON.stringify(errorEventOrReason),
+        name: 'UnknownErrorType',
+        stack: null,
+      };
+    } catch (e) {
+      return {
+        message: String(errorEventOrReason),
+        name: 'UnknownErrorTypeNonStringifiable',
+        stack: null,
+      };
+    }
+  }
+
+  /**
+   * Converts an array of arguments (from log/error) into a single string.
+   * Handles Error objects specially to include their message and stack.
+   * @param {Array<*>} args - Arguments passed to console methods.
+   * @return {string} A string representation of the arguments.
+   */
+  function stringifyArgs(args) {
+    return args
+      .map((arg) => {
+        if (arg instanceof Error) {
+          const {message, stack} = arg;
+          return `Error: ${message}${stack ? ('\nStack: ' + stack) : ''}`;
+        }
+        if (typeof arg === 'object' && arg !== null) {
+          try {
+            return JSON.stringify(arg);
+          } catch (error) {
+            return '[Circular Object]';
+          }
+        } else {
+          return String(arg);
+        }
+      })
+      .join(' ');
+  }
+
+  console.log = function(...args) {
+    const logString = stringifyArgs(args);
+    window.parent.postMessage({ type: 'log', message: logString }, '*');
+    originalConsoleLog.apply(console, args);
+  };
+
+  console.error = function(...args) {
+    let errorData;
+    if (args.length > 0 && args[0] instanceof Error) {
+      const err = args[0];
+      // If the first arg is an Error, capture its details.
+      errorData = {
+        type: 'error',
+        source: 'CONSOLE_ERROR',
+        ...getErrorObject(err),
+        rawArgsString: stringifyArgs(args.slice(1)),
+        timestamp: new Date().toISOString(),
+      };
+    } else {
+      // If not an Error object, treat all args as a general error message.
+      errorData = {
+        type: 'error',
+        source: 'CONSOLE_ERROR',
+        message: stringifyArgs(args),
+        name: 'ConsoleLoggedError',
+        stack: null,
+        timestamp: new Date().toISOString(),
+      };
+    }
+    window.parent.postMessage(errorData, '*');
+    originalConsoleError.apply(console, args);
+  };
+
+  // Listen for global unhandled synchronous errors.
+  window.addEventListener('error', function(event) {
+    const errorDetails = event.error ? getErrorObject(event.error) : {
+      message: event.message,
+      name: 'GlobalError',
+      stack: null,
+      filename: event.filename,
+      lineno: event.lineno,
+      colno: event.colno,
+    };
+
+    window.parent.postMessage({
+      type: 'error',
+      source: 'global',
+      ...errorDetails,
+      message: errorDetails.message || event.message,
+      timestamp: new Date().toISOString(),
+    }, '*');
+  });
+
+  // Listen for unhandled promise rejections (asynchronous errors).
+  window.addEventListener('unhandledrejection', function(event) {
+    const errorDetails = getErrorObject(event.reason);
+
+    window.parent.postMessage({
+      type: 'error',
+      source: 'unhandledrejection',
+      ...errorDetails,
+      message: errorDetails.message || 'Unhandled Promise Rejection',
+      timestamp: new Date().toISOString(),
+    }, '*');
+  });
+
+})();</script>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>결혼합니다</title>
+  <link rel="preload" as="image" href="images/hero.jpg" fetchpriority="high">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="김진현 김윤지 결혼합니다.">
+  <meta property="og:description" content="2027년 4월 25일 일요일 오후 12시 30분">
+  <meta property="og:url" content="https://younjinhyeon.netlify.app/">
+  <meta property="og:image" content="https://younjinhyeon.netlify.app/og-image.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@300;400;500;600;700&amp;display=swap" rel="stylesheet">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" crossorigin="anonymous"></script>
+  <style>
+    :root {
+      --bg: #ffffff;
+      --outer-bg: #efefef;
+      --tint: #f6f6f6;
+      --tint-strong: #eaeaea;
+      --rose-title: #1f1f1f;
+      --rose-cta: #222222;
+      --rose-cta-hover: #3d3d3d;
+      --rose-dark: #111111;
+      --groom: #1f1f1f;
+      --bride: #5c5c5c;
+      --text: #262626;
+      --text-sub: #666666;
+      --text-muted: #8f8f8f;
+      --line: #e5e5e5;
+      --line-strong: #c8c8c8;
+      --radius-card: 18px;
+      --radius-btn: 999px;
+      --font-main: 'Pretendard', 'Noto Sans KR', -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif;
+      --font-serif: var(--font-main);
+      --font-script: var(--font-main);
+      --font-sans: var(--font-main);
+      --shadow-frame: 0 20px 60px rgba(0, 0, 0, 0.08);
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      margin: 0;
+      background: var(--outer-bg);
+      color: var(--text);
+      font-family: var(--font-main);
+      line-height: 1.75;
+      overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+    button, input, select, textarea {
+      font-family: var(--font-main);
+    }
+
+    /* Frame */
+    .page-shell {
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      padding: 0;
+    }
+
+    @media (min-width: 520px) {
+      .page-shell {
+        padding: 24px 16px 48px;
+      }
+      .invitation-frame {
+        border-radius: 20px;
+        overflow: hidden;
+        box-shadow: var(--shadow-frame);
+      }
+    }
+
+    .invitation-frame {
+      width: 100%;
+      max-width: 440px;
+      background: var(--bg);
+      position: relative;
+      min-height: 100vh;
+    }
+
+    /* Opening Splash */
+    .splash-screen {
+      position: fixed;
+      inset: 0;
+      z-index: 1200;
+      background: #f8f8f8;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      transition: opacity 0.7s ease, visibility 0.7s ease;
+      cursor: pointer;
+    }
+    .splash-screen.hidden {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+    .splash-script {
+      font-family: var(--font-serif);
+      font-size: clamp(1.65rem, 6vw, 2.1rem);
+      font-weight: 400;
+      color: var(--rose-title);
+      letter-spacing: 0.24em;
+      padding-left: 0.24em;
+      text-align: center;
+      animation: fadeUpSoft 1s ease forwards;
+    }
+    .splash-sub {
+      margin-top: 12px;
+      font-size: 0.8rem;
+      letter-spacing: 0.16em;
+      color: var(--text-muted);
+      font-family: var(--font-sans);
+      animation: fadeUpSoft 1.2s ease forwards;
+    }
+
+    @keyframes fadeUpSoft {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* Sticky Top Header */
+    .sticky-header {
+      position: fixed;
+      top: 0;
+      left: 50%;
+      transform: translate(-50%, -100%);
+      width: 100%;
+      max-width: 440px;
+      height: 54px;
+      padding: 0 14px;
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border-bottom: 1px solid rgba(190, 190, 190, 0.45);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      z-index: 500;
+      transition: transform 0.3s ease;
+    }
+    .sticky-header.visible {
+      transform: translate(-50%, 0);
+    }
+    .header-names {
+      font-size: 0.9rem;
+      letter-spacing: 0.06em;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .header-dash {
+      display: inline-block;
+      width: 14px;
+      height: 1px;
+      background: #222222;
+      margin: 0 4px;
+      vertical-align: middle;
+    }
+    .hero-couple-dash {
+      display: inline-block;
+      width: 20px;
+      height: 1px;
+      background: #555555;
+      vertical-align: middle;
+      flex-shrink: 0;
+    }
+    .icon-btn {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      border: none;
+      background: transparent;
+      color: var(--text);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background 0.2s ease;
+      padding: 0;
+    }
+    .icon-btn:hover {
+      background: rgba(34, 34, 34, 0.12);
+    }
+
+    /* Hero */
+    .hero-section {
+      position: relative;
+      background: var(--bg);
+    }
+    .hero-media {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 3 / 4;
+      overflow: hidden;
+      background: #efefef;
+    }
+    .hero-media img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center top;
+      display: block;
+    }
+    .hero-gradient {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(
+        to bottom,
+        rgba(255, 255, 255, 0) 56%,
+        rgba(255, 255, 255, 0.38) 80%,
+        rgba(255, 255, 255, 0.92) 100%
+      );
+      pointer-events: none;
+    }
+    .hero-bgm-btn {
+      position: absolute;
+      top: 14px;
+      right: 14px;
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.78);
+      backdrop-filter: blur(6px);
+      border: 1px solid rgba(34, 34, 34, 0.28);
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      z-index: 10;
+    }
+    .hero-script-overlay {
+      position: absolute;
+      bottom: 22px;
+      left: 0;
+      right: 0;
+      text-align: center;
+      font-family: var(--font-script);
+      font-style: italic;
+      font-size: clamp(1.85rem, 6.8vw, 2.45rem);
+      letter-spacing: 0.02em;
+      color: var(--rose-title);
+      text-shadow: 0 2px 16px rgba(255, 255, 255, 0.96);
+      padding: 0 24px;
+      pointer-events: none;
+      animation: heroScriptFade 1.5s ease both;
+    }
+    @keyframes heroScriptFade {
+      from { opacity: 0; transform: translateY(8px) scale(0.98); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    .hero-meta {
+      padding: 26px 28px 0;
+      text-align: center;
+    }
+    .hero-meta-box {
+      border-top: 1px solid var(--line-strong);
+      border-bottom: 1px solid var(--line-strong);
+      padding: 16px 10px;
+    }
+    .hero-couple {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 54px;
+      font-size: 1.26rem;
+      font-weight: 450;
+      letter-spacing: 0.18em;
+      padding-left: 0.18em;
+      margin-bottom: 10px;
+      color: #1a1a1a;
+    }
+    .hero-datetime {
+      font-size: 0.92rem;
+      color: var(--text-sub);
+      letter-spacing: 0.03em;
+    }
+    .hero-venue {
+      font-size: 0.88rem;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    /* Section Base */
+    .reveal-up,
+    .section {
+      opacity: 0;
+      transform: translateY(22px);
+      transition: opacity 0.75s cubic-bezier(0.22, 1, 0.36, 1), transform 0.75s cubic-bezier(0.22, 1, 0.36, 1);
+      will-change: opacity, transform;
+    }
+    .reveal-up.in-view,
+    .section.in-view {
+      opacity: 1;
+      transform: translateY(0);
+    }
+    .section {
+      padding: 40px 26px;
+      text-align: center;
+    }
+    .section.tinted {
+      background: var(--tint);
+    }
+    .section-eyebrow { display: none;
+      font-family: var(--font-sans);
+      font-size: 0.68rem;
+      letter-spacing: 0.22em;
+      color: var(--rose-title);
+      text-transform: uppercase;
+      margin-bottom: 6px;
+      opacity: 0.9;
+    }
+    .section-title {
+      font-size: 1.18rem;
+      font-weight: 400;
+      color: var(--rose-title);
+      margin: 0 0 20px;
+      letter-spacing: 0.04em;
+    }
+
+    /* Greeting & Family */
+    .greeting-text {
+      white-space: pre-line;
+      font-size: 0.92rem;
+      line-height: 2.05;
+      color: var(--text);
+      margin: 0 0 36px;
+    }
+    .family-block {
+      border-top: 1px solid var(--line);
+      padding-top: 26px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-bottom: 24px;
+    }
+    .family-row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      font-size: 0.92rem;
+      color: var(--text);
+      flex-wrap: wrap;
+    }
+    .family-parents {
+      color: var(--text-sub);
+    }
+    .family-relation {
+      font-size: 0.8rem;
+      color: var(--text-muted);
+    }
+    .family-child {
+      font-weight: 700;
+      letter-spacing: 0.06em;
+    }
+    .family-child.groom-color { color: var(--groom); }
+    .family-child.bride-color { color: var(--bride); }
+
+    .outline-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      min-width: 196px;
+      height: 44px;
+      padding: 0 22px;
+      border-radius: var(--radius-btn);
+      border: 1px solid var(--line-strong);
+      background: #fff;
+      color: var(--text);
+      font-family: var(--font-serif);
+      font-size: 0.86rem;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+    .outline-btn:hover {
+      background: var(--tint);
+      border-color: var(--rose-title);
+    }
+
+    .cta-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      width: 100%;
+      max-width: 280px;
+      height: 48px;
+      padding: 0 24px;
+      border-radius: var(--radius-btn);
+      border: none;
+      background: var(--rose-cta);
+      color: #ffffff;
+      font-family: var(--font-serif);
+      font-size: 0.92rem;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      cursor: pointer;
+      box-shadow: 0 6px 18px rgba(34, 34, 34, 0.28);
+      transition: background 0.2s ease, transform 0.15s ease;
+    }
+    .cta-btn:hover {
+      background: var(--rose-cta-hover);
+      transform: translateY(-1px);
+    }
+    .cta-btn.rose-solid {
+      background: var(--rose-title);
+    }
+    .cta-btn.rose-solid:hover {
+      background: #3d3d3d;
+    }
+
+    /* Calendar & D-day */
+    .cal-heading-date {
+      font-size: 1.05rem;
+      font-weight: 600;
+      color: var(--text);
+      letter-spacing: 0.06em;
+      margin-bottom: 4px;
+    }
+    .cal-heading-sub {
+      font-size: 0.84rem;
+      color: var(--text-sub);
+      margin-bottom: 24px;
+    }
+    .calendar-card {
+      padding: 20px 14px;
+      border-top: 1px solid rgba(34, 34, 34, 0.28);
+      border-bottom: 1px solid rgba(34, 34, 34, 0.28);
+      margin-bottom: 4px;
+    }
+    .cal-grid {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      gap: 6px 2px;
+      text-align: center;
+      font-family: var(--font-sans);
+      font-size: 0.82rem;
+    }
+    .cal-dow {
+      font-size: 0.72rem;
+      color: var(--text-muted);
+      padding-bottom: 6px;
+      font-weight: 500;
+    }
+    .cal-dow.sun { color: var(--rose-title); }
+    .cal-cell {
+      height: 34px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text);
+      position: relative;
+    }
+    .cal-cell.sun { color: var(--rose-title); }
+    .cal-cell.selected span {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      background: var(--rose-title);
+      color: #ffffff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 600;
+      box-shadow: 0 3px 10px rgba(34, 34, 34, 0.35);
+    }
+
+    .countdown-row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .cd-circle {
+      width: 62px;
+      height: 62px;
+      border-radius: 50%;
+      background: var(--rose-cta);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      color: #ffffff;
+      box-shadow: 0 4px 12px rgba(34, 34, 34, 0.22);
+    }
+    .cd-num {
+      font-family: var(--font-sans);
+      font-size: 1.08rem;
+      font-weight: 600;
+      line-height: 1.1;
+    }
+    .cd-label {
+      font-family: var(--font-sans);
+      font-size: 0.58rem;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      opacity: 0.92;
+      margin-top: 2px;
+    }
+    .dday-caption {
+      font-size: 0.86rem;
+      color: var(--text-sub);
+    }
+    .dday-caption strong {
+      color: var(--rose-title);
+    }
+
+    /* Location & Map */
+    .venue-name {
+      font-size: 1.02rem;
+      font-weight: 700;
+      color: var(--text);
+      margin-bottom: 4px;
+    }
+    .venue-address {
+      font-size: 0.84rem;
+      color: var(--text-sub);
+      margin-bottom: 10px;
+    }
+    .venue-copy-btn {
+      background: none;
+      border: 1px solid var(--line-strong);
+      border-radius: 999px;
+      padding: 4px 12px;
+      font-family: var(--font-serif);
+      font-size: 0.74rem;
+      color: var(--text-sub);
+      cursor: pointer;
+      margin-bottom: 18px;
+      transition: background 0.2s ease;
+    }
+    .venue-copy-btn:hover { background: var(--tint); }
+
+    .map-card {
+      width: 100%;
+      border-radius: 14px;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      background: #f5f5f5;
+      margin-bottom: 14px;
+      position: relative;
+    }
+    .map-visual {
+      padding: 26px 18px;
+      background:
+        radial-gradient(circle at 20% 20%, rgba(180, 180, 180, 0.28), transparent 55%),
+        radial-gradient(circle at 80% 75%, rgba(70, 70, 70, 0.14), transparent 55%),
+        repeating-linear-gradient(0deg, rgba(34, 34, 34, 0.06) 0, rgba(34, 34, 34, 0.06) 1px, transparent 1px, transparent 28px),
+        repeating-linear-gradient(90deg, rgba(34, 34, 34, 0.06) 0, rgba(34, 34, 34, 0.06) 1px, transparent 1px, transparent 28px),
+        #f7f7f7;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+    }
+    .map-pin-badge {
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      background: var(--rose-title);
+      color: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 6px 16px rgba(34, 34, 34, 0.4);
+    }
+    .map-venue-label {
+      font-size: 0.9rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .map-hint {
+      font-size: 0.76rem;
+      color: var(--text-muted);
+    }
+
+    .nav-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-bottom: 28px;
+    }
+    .nav-btn {
+      height: 40px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: #fff;
+      color: var(--text);
+      text-decoration: none;
+      font-family: var(--font-sans);
+      font-size: 0.78rem;
+      font-weight: 500;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      cursor: pointer;
+      transition: background 0.2s ease, border-color 0.2s ease;
+    }
+    .nav-btn:hover {
+      background: var(--tint);
+      border-color: var(--rose-title);
+    }
+    .nav-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+    }
+    .nav-dot.tmap { background: #3b82f6; }
+    .nav-dot.kakao { background: #facc15; }
+    .nav-dot.naver { background: #22c55e; }
+
+    .transport-list {
+      text-align: left;
+      border-top: 1px solid var(--line);
+      padding-top: 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .transport-item-title {
+      font-size: 0.88rem;
+      font-weight: 700;
+      color: var(--rose-title);
+      margin-bottom: 4px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .transport-item-desc {
+      font-size: 0.82rem;
+      color: var(--text-sub);
+      white-space: pre-line;
+      line-height: 1.7;
+    }
+    .parking-grid {
+      display: grid;
+      grid-template-columns: max-content minmax(0, 1fr);
+      column-gap: 6px;
+      row-gap: 2px;
+      align-items: start;
+      text-align: left;
+      white-space: normal;
+    }
+    .parking-label {
+      white-space: nowrap;
+      color: var(--text-sub);
+      text-align: left;
+      margin: 0;
+      padding: 0;
+    }
+    .parking-val {
+      display: block;
+      text-align: left;
+      margin: 0;
+      padding: 0;
+      word-break: keep-all;
+    }
+    .parking-val-line {
+      display: block;
+      margin: 0;
+      padding: 0;
+      text-align: left;
+    }
+
+    /* Accordion Accounts */
+    .account-intro {
+      font-size: 0.86rem;
+      color: var(--text-sub);
+      margin-bottom: 24px;
+      white-space: pre-line;
+    }
+    .accordion-group {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      text-align: left;
+    }
+    .accordion-item {
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      overflow: hidden;
+      background: #fff;
+    }
+    .accordion-trigger {
+      width: 100%;
+      height: 48px;
+      padding: 0 18px;
+      background: #f7f7f7;
+      border: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-family: var(--font-serif);
+      font-size: 0.9rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .accordion-trigger.groom { color: var(--groom); }
+    .accordion-trigger.bride { color: var(--bride); }
+    .accordion-chevron {
+      transition: transform 0.25s ease;
+      font-size: 0.78rem;
+    }
+    .accordion-item.open .accordion-chevron {
+      transform: rotate(180deg);
+    }
+    .accordion-body {
+      max-height: 0;
+      overflow: hidden;
+      transition: max-height 0.3s ease;
+    }
+    .account-row {
+      padding: 13px 18px;
+      border-top: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .account-info {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .account-holder {
+      font-size: 0.84rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .account-detail {
+      font-family: var(--font-sans);
+      font-size: 0.78rem;
+      color: var(--text-sub);
+    }
+    .copy-pill {
+      padding: 5px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--line-strong);
+      background: #fff;
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 0.72rem;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .copy-pill:hover { background: var(--tint); }
+
+    /* RSVP Section */
+    .rsvp-desc {
+      font-size: 0.88rem;
+      color: var(--text-sub);
+      margin-bottom: 22px;
+      white-space: pre-line;
+    }
+    .rsvp-status-note {
+      margin-top: 12px;
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      font-family: var(--font-sans);
+    }
+
+    /* Gallery */
+    .gallery-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      margin-bottom: 18px;
+    }
+    .gallery-thumb {
+      aspect-ratio: 1 / 1;
+      overflow: hidden;
+      border-radius: 6px;
+      background: #ececec;
+      cursor: pointer;
+      position: relative;
+      border: none;
+      padding: 0;
+      display: block;
+    }
+    .gallery-thumb img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+      transition: transform 0.35s ease;
+    }
+    .gallery-thumb img {
+      -webkit-user-drag: none;
+      -webkit-touch-callout: none;
+      user-select: none;
+      -webkit-user-select: none;
+      pointer-events: none;
+    }
+    .gallery-thumb {
+      touch-action: manipulation;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .gallery-empty-slot {
+      aspect-ratio: 1 / 1;
+      border-radius: 6px;
+      border: 1px dashed #d4d4d4;
+      background: #fafafa;
+      color: #a3a3a3;
+      font-family: var(--font-sans);
+      font-size: 0.72rem;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      cursor: pointer;
+      padding: 0;
+    }
+    .gallery-empty-slot:hover {
+      border-color: #8c8c8c;
+      background: #f2f2f2;
+      color: #555;
+    }
+    .editor-photo-empty {
+      aspect-ratio: 1 / 1;
+      border-radius: 8px;
+      border: 1px dashed #cfcfcf;
+      background: #fafafa;
+      color: #a0a0a0;
+      font-family: var(--font-sans);
+      font-size: 0.68rem;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .gallery-more-btn {
+      background: none;
+      border: 1px solid var(--line-strong);
+      border-radius: 999px;
+      padding: 7px 20px;
+      font-family: var(--font-serif);
+      font-size: 0.82rem;
+      color: var(--text-sub);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .gallery-more-btn:hover { background: var(--tint); }
+
+    /* Guest Snap Card */
+    .snap-card {
+      background: var(--tint);
+      border: 1px solid #e2e2e2;
+      border-radius: var(--radius-card);
+      padding: 30px 22px;
+      text-align: center;
+    }
+    .snap-badge {
+      display: inline-block;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: #fff;
+      border: 1px solid var(--line-strong);
+      color: var(--rose-title);
+      font-family: var(--font-sans);
+      font-size: 0.72rem;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      margin-bottom: 12px;
+    }
+    .snap-title {
+      font-size: 1.05rem;
+      color: var(--text);
+      margin: 0 0 8px;
+      font-weight: 700;
+    }
+    .snap-desc {
+      font-size: 0.84rem;
+      color: var(--text-sub);
+      margin: 0 0 18px;
+      white-space: pre-line;
+    }
+    .dashed-divider {
+      border: none;
+      border-top: 1px dashed var(--line-strong);
+      margin: 18px 0;
+    }
+    .snap-missions {
+      text-align: left;
+      list-style: none;
+      padding: 0;
+      margin: 0 0 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 0.82rem;
+      color: var(--text);
+    }
+    .snap-missions li {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+    }
+    .snap-dot {
+      color: var(--rose-title);
+      font-weight: 700;
+      line-height: 1.5;
+    }
+    .snap-note {
+      margin-top: 10px;
+      font-size: 0.74rem;
+      color: var(--text-muted);
+      font-family: var(--font-sans);
+    }
+
+    /* Footer */
+    .footer {
+      padding: 36px 24px 48px;
+      text-align: center;
+      border-top: 1px solid var(--line);
+      background: #fff;
+    }
+    .footer-couple {
+      font-family: var(--font-script);
+      font-size: 1.75rem;
+      color: var(--rose-title);
+      margin-bottom: 6px;
+    }
+    .footer-copy {
+      font-family: var(--font-sans);
+      font-size: 0.72rem;
+      color: var(--text-muted);
+      letter-spacing: 0.06em;
+      margin-bottom: 14px;
+    }
+    .footer-actions {
+      display: flex;
+      justify-content: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .footer-chip {
+      padding: 5px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: #f7f7f7;
+      color: var(--text-sub);
+      font-family: var(--font-sans);
+      font-size: 0.72rem;
+      cursor: pointer;
+    }
+    .footer-chip:hover {
+      border-color: var(--rose-title);
+      color: var(--rose-title);
+    }
+
+    /* Floating Controls */
+    .fab-stack {
+      position: fixed;
+      right: 16px;
+      bottom: 18px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 8px;
+      z-index: 450;
+    }
+    @media (min-width: 620px) {
+      .fab-stack {
+        right: max(18px, calc(50% - 292px));
+      }
+    }
+    .fab-circle {
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.92);
+      border: 1px solid rgba(34, 34, 34, 0.38);
+      color: var(--text);
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      font-size: 0.85rem;
+      transition: transform 0.2s ease, opacity 0.25s ease;
+    }
+    .fab-circle:hover { transform: translateY(-2px); }
+    .fab-circle.top-btn {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .fab-circle.top-btn.visible {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .fab-edit-pill {
+      height: 36px;
+      padding: 0 14px;
+      border-radius: 999px;
+      background: #383737;
+      color: #fff;
+      border: none;
+      font-family: var(--font-sans);
+      font-size: 0.76rem;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+      cursor: pointer;
+    }
+    .fab-edit-pill:hover { background: #4c4a4a; }
+    .fab-edit-pill.hidden { display: none; }
+
+    /* Drawer Menu */
+    .drawer-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.38);
+      z-index: 900;
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity 0.25s ease, visibility 0.25s ease;
+    }
+    .drawer-backdrop.open {
+      opacity: 1;
+      visibility: visible;
+    }
+    .nav-drawer {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 248px;
+      height: 100vh;
+      background: #fff;
+      z-index: 910;
+      padding: 24px 20px;
+      transform: translateX(-105%);
+      visibility: hidden;
+      pointer-events: none;
+      transition: transform 0.28s ease, visibility 0.28s ease;
+      display: flex;
+      flex-direction: column;
+      box-shadow: 8px 0 30px rgba(0, 0, 0, 0.08);
+    }
+    .nav-drawer.open {
+      transform: translateX(0);
+      visibility: visible;
+      pointer-events: auto;
+    }
+    .nav-drawer-list {
+      list-style: none;
+      padding: 12px 0 0;
+      margin: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .nav-drawer-link {
+      width: 100%;
+      text-align: left;
+      padding: 11px 12px;
+      border: none;
+      background: transparent;
+      border-radius: 10px;
+      font-family: var(--font-serif);
+      font-size: 0.92rem;
+      color: var(--text);
+      cursor: pointer;
+    }
+    .nav-drawer-link:hover {
+      background: var(--tint);
+      color: var(--rose-title);
+    }
+
+    /* Modals */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.48);
+      z-index: 1000;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity 0.22s ease, visibility 0.22s ease;
+    }
+    .modal-backdrop.open {
+      opacity: 1;
+      visibility: visible;
+    }
+    .modal-card {
+      width: 100%;
+      max-width: 360px;
+      max-height: 88vh;
+      overflow-y: auto;
+      background: #fff;
+      border-radius: 20px;
+      padding: 24px 22px 20px;
+      position: relative;
+      text-align: center;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.16);
+      transform: translateY(10px);
+      transition: transform 0.22s ease;
+    }
+    .modal-backdrop.open .modal-card {
+      transform: translateY(0);
+    }
+    .modal-close {
+      position: absolute;
+      top: 12px;
+      right: 12px;
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      border: none;
+      background: #f0f0f0;
+      color: var(--text);
+      font-size: 1rem;
+      cursor: pointer;
+    }
+    .modal-title {
+      font-size: 1.05rem;
+      color: var(--rose-title);
+      margin: 0 0 10px;
+      font-weight: 700;
+    }
+    .modal-text {
+      font-size: 0.84rem;
+      color: var(--text-sub);
+      margin: 0 0 16px;
+      line-height: 1.65;
+    }
+    .modal-footer-row {
+      margin-top: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-family: var(--font-sans);
+      font-size: 0.74rem;
+      color: var(--text-muted);
+    }
+    .modal-text-btn {
+      background: none;
+      border: none;
+      color: var(--text-muted);
+      font-size: 0.74rem;
+      cursor: pointer;
+      padding: 4px;
+    }
+
+    /* Form Controls inside Modal / Editor */
+    .form-field {
+      text-align: left;
+      margin-bottom: 12px;
+    }
+    .form-label {
+      display: block;
+      font-family: var(--font-sans);
+      font-size: 0.74rem;
+      font-weight: 600;
+      color: var(--text-sub);
+      margin-bottom: 5px;
+    }
+    .form-input, .form-textarea, .form-select {
+      width: 100%;
+      padding: 9px 11px;
+      border: 1px solid #d6d6d6;
+      border-radius: 10px;
+      font-family: var(--font-sans);
+      font-size: 0.83rem;
+      color: var(--text);
+      background: #fff;
+      outline: none;
+    }
+    .form-input:focus, .form-textarea:focus, .form-select:focus {
+      border-color: var(--rose-title);
+    }
+    .form-textarea {
+      min-height: 76px;
+      resize: vertical;
+      line-height: 1.5;
+    }
+    .radio-row {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
+    }
+    .radio-pill {
+      padding: 9px;
+      border: 1px solid #d6d6d6;
+      border-radius: 10px;
+      font-family: var(--font-sans);
+      font-size: 0.82rem;
+      cursor: pointer;
+      text-align: center;
+      background: #fff;
+      color: var(--text);
+    }
+    .radio-pill.active-groom {
+      border-color: var(--groom);
+      background: rgba(70, 70, 70, 0.1);
+      color: var(--groom);
+      font-weight: 600;
+    }
+    .radio-pill.active-bride {
+      border-color: var(--bride);
+      background: rgba(95, 95, 95, 0.12);
+      color: var(--bride);
+      font-weight: 600;
+    }
+    .radio-pill.active-neutral {
+      border-color: var(--rose-title);
+      background: var(--tint);
+      color: var(--rose-dark);
+      font-weight: 600;
+    }
+
+    /* Contact Rows */
+    .contact-group-label {
+      text-align: left;
+      font-family: var(--font-sans);
+      font-size: 0.74rem;
+      font-weight: 700;
+      margin: 14px 0 6px;
+    }
+    .contact-group-label.groom { color: var(--groom); }
+    .contact-group-label.bride { color: var(--bride); }
+    .contact-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 10px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      margin-bottom: 6px;
+      font-family: var(--font-sans);
+      font-size: 0.82rem;
+    }
+    .contact-btns {
+      display: flex;
+      gap: 6px;
+    }
+    .contact-action {
+      padding: 4px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--line-strong);
+      color: var(--text);
+      text-decoration: none;
+      font-size: 0.72rem;
+      background: #f7f7f7;
+    }
+
+    /* Lightbox (Clean White Monochrome Swiper-Style Viewer) */
+    .lightbox-backdrop {
+      position: fixed;
+      inset: 0;
+      background: #efefef;
+      z-index: 1100;
+      display: flex;
+      justify-content: center;
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity 0.3s ease, visibility 0.3s ease;
+      touch-action: none;
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
+    }
+    .lightbox-backdrop.open {
+      opacity: 1;
+      visibility: visible;
+    }
+    .lightbox-panel {
+      position: relative;
+      width: 100%;
+      max-width: 420px;
+      height: 100%;
+      height: 100dvh;
+      background: #ffffff;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      touch-action: pan-x;
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
+    }
+    .lb-close-btn {
+      position: absolute;
+      top: 6px;
+      right: 6px;
+      z-index: 10;
+      width: 44px;
+      height: 44px;
+      border: none;
+      background: transparent;
+      color: #999999;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      padding: 10px;
+      -webkit-tap-highlight-color: transparent;
+      transition: color 0.2s ease, opacity 0.2s ease;
+    }
+    .lb-close-btn:hover {
+      color: #333333;
+    }
+    .lightbox-stage {
+      position: relative;
+      flex: 1;
+      width: 100%;
+      margin-top: 22px;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      touch-action: pan-x;
+      cursor: grab;
+    }
+    .lightbox-stage:active {
+      cursor: grabbing;
+    }
+    .lightbox-track {
+      display: flex;
+      width: 100%;
+      height: 100%;
+      will-change: transform;
+      transform: translate3d(0, 0, 0);
+    }
+    .lightbox-slide {
+      flex: 0 0 100%;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+      margin: 0;
+      overflow: hidden;
+    }
+    .lightbox-slide img {
+      width: 100%;
+      height: auto;
+      max-height: 100%;
+      object-fit: contain;
+      border-radius: 0;
+      display: block;
+      pointer-events: none;
+      -webkit-user-drag: none;
+      -webkit-touch-callout: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    .lb-nav-btn {
+      position: absolute;
+      top: 50%;
+      transform: translateY(-50%);
+      z-index: 8;
+      width: 34px;
+      height: 50px;
+      border: none;
+      background: transparent;
+      color: #ffffff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      padding: 5px;
+      filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.42));
+      -webkit-tap-highlight-color: transparent;
+      transition: opacity 0.2s ease;
+    }
+    .lb-nav-btn:active {
+      opacity: 0.65;
+    }
+    .lb-nav-prev {
+      left: 6px;
+    }
+    .lb-nav-next {
+      right: 6px;
+    }
+    .lb-progress-track {
+      width: 100%;
+      height: 4px;
+      background: #e0e2e5;
+      flex-shrink: 0;
+      overflow: hidden;
+    }
+    .lb-progress-fill {
+      height: 100%;
+      width: 0%;
+      background: #222222;
+      transition: width 0.3s ease;
+    }
+    .lb-footer {
+      padding: 15px 0 22px;
+      text-align: center;
+      font-family: var(--font-sans);
+      font-size: 12px;
+      color: #8d8e90;
+      letter-spacing: 0.08em;
+      flex-shrink: 0;
+      background: #ffffff;
+    }
+
+    /* QR Box */
+    .qr-preview-box {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      background: #f7f7f7;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      margin: 12px 0;
+      min-height: 184px;
+    }
+
+    /* Editor Drawer */
+    .editor-panel {
+      position: fixed;
+      top: 0;
+      right: 0;
+      width: min(100%, 400px);
+      height: 100vh;
+      background: #ffffff;
+      z-index: 1050;
+      box-shadow: -10px 0 36px rgba(0, 0, 0, 0.14);
+      transform: translateX(100%);
+      transition: transform 0.28s ease;
+      display: flex;
+      flex-direction: column;
+    }
+    .editor-panel.open {
+      transform: translateX(0);
+    }
+    .editor-header {
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: #f7f7f7;
+    }
+    .editor-header-title {
+      font-family: var(--font-sans);
+      font-size: 0.92rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .editor-tabs {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      border-bottom: 1px solid var(--line);
+      background: #fff;
+    }
+    .editor-tab {
+      padding: 10px 4px;
+      border: none;
+      background: transparent;
+      font-family: var(--font-sans);
+      font-size: 0.74rem;
+      font-weight: 600;
+      color: var(--text-muted);
+      cursor: pointer;
+      border-bottom: 2px solid transparent;
+    }
+    .editor-tab.active {
+      color: var(--rose-dark);
+      border-bottom-color: var(--rose-title);
+      background: var(--tint);
+    }
+    .editor-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 16px 18px;
+    }
+    .editor-pane { display: none; }
+    .editor-pane.active { display: block; }
+    .editor-footer {
+      padding: 12px 18px;
+      border-top: 1px solid var(--line);
+      background: #f7f7f7;
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 8px;
+    }
+    .editor-primary-btn {
+      height: 42px;
+      border-radius: 10px;
+      border: none;
+      background: var(--rose-title);
+      color: #fff;
+      font-family: var(--font-sans);
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .editor-primary-btn:hover { background: #3d3d3d; }
+    .editor-secondary-btn {
+      height: 42px;
+      padding: 0 14px;
+      border-radius: 10px;
+      border: 1px solid var(--line-strong);
+      background: #fff;
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 0.78rem;
+      cursor: pointer;
+    }
+    .editor-tip {
+      background: var(--tint);
+      border: 1px dashed var(--line-strong);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-family: var(--font-sans);
+      font-size: 0.74rem;
+      color: var(--text-sub);
+      line-height: 1.55;
+      margin-bottom: 14px;
+    }
+    .editor-photo-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+    .editor-photo-item {
+      position: relative;
+      aspect-ratio: 1/1;
+      border-radius: 8px;
+      overflow: hidden;
+      border: 1px solid var(--line);
+    }
+    .editor-photo-item img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+    .editor-photo-del {
+      position: absolute;
+      top: 3px;
+      right: 3px;
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      border: none;
+      background: rgba(0, 0, 0, 0.65);
+      color: #fff;
+      font-size: 0.7rem;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .editor-row-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .editor-account-card {
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 10px;
+      margin-bottom: 8px;
+      background: #f7f7f7;
+    }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translate(-50%, 16px);
+      background: rgba(56, 55, 55, 0.94);
+      color: #fff;
+      padding: 10px 18px;
+      border-radius: 999px;
+      font-family: var(--font-sans);
+      font-size: 0.8rem;
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity 0.2s ease, transform 0.2s ease, visibility 0.2s ease;
+      z-index: 1500;
+      white-space: nowrap;
+      max-width: 90vw;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .toast.show {
+      opacity: 1;
+      visibility: visible;
+      transform: translate(-50%, 0);
+    }
+
+    .mini-link-btn {
+      display: inline-block;
+      margin-top: 6px;
+      color: var(--rose-dark);
+      font-family: var(--font-sans);
+      font-size: 0.76rem;
+      text-decoration: underline;
+      background: none;
+      border: none;
+      cursor: pointer;
+      padding: 0;
+    }
+  </style>
+</head>
+<body>
+  <!-- Sticky Header -->
+  <header id="stickyHeader" class="sticky-header">
+    <button id="menuOpenBtn" class="icon-btn" aria-label="메뉴 열기">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+        <line x1="4" y1="7" x2="20" y2="7"></line>
+        <line x1="4" y1="12" x2="20" y2="12"></line>
+        <line x1="4" y1="17" x2="20" y2="17"></line>
+      </svg>
+    </button>
+    <div class="header-names">
+      <span>결혼합니다</span>
+    </div>
+    <span style="width:36px;height:36px;display:inline-block;" aria-hidden="true"></span>
+  </header>
+
+  <!-- Main Invitation -->
+  <div class="page-shell">
+    <main class="invitation-frame">
+      <!-- 1. Hero -->
+      <section id="sec-main" class="hero-section">
+        <div class="hero-media reveal-up" style="">
+          <img id="heroPhotoImg" src="images/hero.jpg" fetchpriority="high" decoding="sync" alt="신랑 신부 웨딩 사진">
+          <div class="hero-gradient"></div>
+
+
+        </div>
+        <div class="hero-meta reveal-up" style="">
+          <div class="hero-meta-box">
+            <div id="heroCoupleText" class="hero-couple"><span>김진현</span><span>김윤지</span></div>
+            <div id="heroDateTimeText" class="hero-datetime">2027년 4월 25일 일요일 오후 12시 30분</div>
+            <div id="heroVenueText" class="hero-venue">퀸벨호텔 3층 프라임홀</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. Greeting & Family -->
+      <section id="sec-greeting" class="section" style="">
+        <div class="section-eyebrow">Invitation</div>
+        <h2 id="greetingTitle" class="section-title">초대합니다.</h2>
+        <p id="greetingBody" class="greeting-text">우연처럼 시작된 만남이
+서로의 평생을 약속하는 인연이 되었습니다.
+
+새로운 출발을 약속하는 자리에
+소중한 분들을 모시고자 합니다.
+
+귀한 걸음으로 함께해 주시면 감사하겠습니다.</p>
+        <div id="familyBlock" class="family-block">
+        <div class="family-row">
+          <span class="family-parents">김종일 · 박단희</span>
+          <span class="family-relation">의 아들</span>
+          <span class="family-child groom-color">김진현</span>
+        </div>
+        <div class="family-row">
+          <span class="family-parents">김형우 · 이세연</span>
+          <span class="family-relation">의 딸</span>
+          <span class="family-child bride-color">김윤지</span>
+        </div>
+      </div>
+        <button id="contactModalBtn" class="outline-btn">혼주에게 연락하기</button>
+      </section>
+
+      <!-- 3. Calendar & Countdown -->
+      <section id="sec-calendar" class="section tinted">
+        <div class="section-eyebrow">Wedding Day</div>
+        <h2 class="section-title">예식 안내</h2>
+        <div id="calHeadingDate" class="cal-heading-date">2027년 4월 25일</div>
+        <div id="calHeadingSub" class="cal-heading-sub">일요일 오후 12시 30분</div>
+        <div class="calendar-card">
+          <div id="calendarGrid" class="cal-grid"><div class="cal-dow sun">일</div><div class="cal-dow ">월</div><div class="cal-dow ">화</div><div class="cal-dow ">수</div><div class="cal-dow ">목</div><div class="cal-dow ">금</div><div class="cal-dow ">토</div><div class="cal-cell"></div><div class="cal-cell"></div><div class="cal-cell"></div><div class="cal-cell"></div><div class="cal-cell  "><span>1</span></div><div class="cal-cell  "><span>2</span></div><div class="cal-cell  "><span>3</span></div><div class="cal-cell sun "><span>4</span></div><div class="cal-cell  "><span>5</span></div><div class="cal-cell  "><span>6</span></div><div class="cal-cell  "><span>7</span></div><div class="cal-cell  "><span>8</span></div><div class="cal-cell  "><span>9</span></div><div class="cal-cell  "><span>10</span></div><div class="cal-cell sun "><span>11</span></div><div class="cal-cell  "><span>12</span></div><div class="cal-cell  "><span>13</span></div><div class="cal-cell  "><span>14</span></div><div class="cal-cell  "><span>15</span></div><div class="cal-cell  "><span>16</span></div><div class="cal-cell  "><span>17</span></div><div class="cal-cell sun "><span>18</span></div><div class="cal-cell  "><span>19</span></div><div class="cal-cell  "><span>20</span></div><div class="cal-cell  "><span>21</span></div><div class="cal-cell  "><span>22</span></div><div class="cal-cell  "><span>23</span></div><div class="cal-cell  "><span>24</span></div><div class="cal-cell sun selected"><span>25</span></div><div class="cal-cell  "><span>26</span></div><div class="cal-cell  "><span>27</span></div><div class="cal-cell  "><span>28</span></div><div class="cal-cell  "><span>29</span></div><div class="cal-cell  "><span>30</span></div></div>
+        </div>
+
+      </section>
+
+      <!-- 4. Location -->
+      <section id="sec-location" class="section">
+        <div class="section-eyebrow">Location</div>
+        <h2 class="section-title">오시는 길</h2>
+        <div id="venueNameText" class="venue-name">퀸벨호텔<div style="font-size:0.9rem;font-weight:500;margin-top:2px;">3층 프라임홀</div></div>
+        <div id="venueAddressText" class="venue-address">대구광역시 동구 동촌로 200</div>
+        <button id="copyAddressBtn" class="venue-copy-btn">주소 복사하기</button>
+
+        <div class="map-card">
+          <div class="map-visual">
+            <div class="map-pin-badge">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path>
+                <circle cx="12" cy="10" r="3"></circle>
+              </svg>
+            </div>
+            <div id="mapPinVenueLabel" class="map-venue-label">퀸벨호텔</div>
+            <div class="map-hint">아래 버튼으로 원하는 내비게이션을 열어주세요</div>
+          </div>
+        </div>
+
+        <div class="nav-grid">
+          <button id="navTmap" type="button" class="nav-btn">
+            <span class="nav-dot tmap"></span>티맵
+          </button>
+          <button id="navKakao" type="button" class="nav-btn">
+            <span class="nav-dot kakao"></span>카카오맵
+          </button>
+          <a id="navNaver" class="nav-btn" href="https://map.naver.com/p/search/%ED%80%B8%EB%B2%A8%ED%98%B8%ED%85%94%20%EB%8C%80%EA%B5%AC%EA%B4%91%EC%97%AD%EC%8B%9C%20%EB%8F%99%EA%B5%AC%20%EB%8F%99%EC%B4%8C%EB%A1%9C%20200" target="_blank" rel="noopener">
+            <span class="nav-dot naver"></span>네이버지도
+          </a>
+        </div>
+
+        <div id="transportList" class="transport-list">
+        <div>
+          <div class="transport-item-title">주차</div>
+          <div class="transport-item-desc"><div class="parking-grid"><div class="parking-label">제1주차장:</div><div class="parking-val"><div class="parking-val-line">동구 동촌로 200, 퀸벨호텔</div></div><div class="parking-label">제2주차장:</div><div class="parking-val"><div class="parking-val-line">동구 방촌동 822-2, 주차 후 셔틀버스 탑승</div><div class="parking-val-line">5분 간격으로 셔틀버스 운행</div></div></div></div>
+        </div>
+        <div>
+          <div class="transport-item-title">지하철</div>
+          <div class="transport-item-desc">1호선 해안역 하차 후 3번 출구
+대경선 동대구역 하차 후 대중교통 이용</div>
+        </div>
+        <div>
+          <div class="transport-item-title">버스</div>
+          <div class="transport-item-desc">618, 719, 805, 818, 836, 동구1, 동구3
+퀸벨호텔 앞 또는 퀸벨호텔 건너 정류장 하차</div>
+        </div>
+        <div><div class="transport-item-title">기차</div><div class="transport-item-desc">동대구역 하차 후 대중교통 이용</div></div>
+        <div style="font-size:0.76rem;color:var(--text-muted);padding-top:4px;">주차장 혼잡이 예상되오니 대중교통 이용을 권장 드립니다.</div>
+      </div>
+      </section>
+
+      <!-- 5. Account -->
+      <section id="sec-account" class="section tinted">
+        <div class="section-eyebrow">Mind</div>
+        <h2 class="section-title">마음 전하실 곳</h2>
+        <p class="account-intro">멀리서도 축복해 주시는 마음에 감사드립니다.
+전해주시는 따뜻한 마음 소중히 간직하겠습니다.</p>
+        <div class="accordion-group">
+          <div id="accGroom" class="accordion-item">
+            <button class="accordion-trigger groom" data-acc="accGroom">
+              <span>신랑측</span>
+              <span class="accordion-chevron">⌄</span>
+            </button>
+            <div id="accGroomBody" class="accordion-body">
+        <div class="account-row">
+          <div class="account-info">
+            <div class="account-holder">신랑 · 김진현</div>
+            <div class="account-detail">은행명 계좌번호를 입력해 주세요</div>
+          </div>
+          <button class="copy-pill" data-copy-account="은행명 계좌번호를 입력해 주세요">복사</button>
+        </div>
+      
+        <div class="account-row">
+          <div class="account-info">
+            <div class="account-holder">신랑 혼주 · 김종일</div>
+            <div class="account-detail">은행명 계좌번호를 입력해 주세요</div>
+          </div>
+          <button class="copy-pill" data-copy-account="은행명 계좌번호를 입력해 주세요">복사</button>
+        </div>
+      
+        <div class="account-row">
+          <div class="account-info">
+            <div class="account-holder">신랑 혼주 · 박단희</div>
+            <div class="account-detail">은행명 계좌번호를 입력해 주세요</div>
+          </div>
+          <button class="copy-pill" data-copy-account="은행명 계좌번호를 입력해 주세요">복사</button>
+        </div>
+      </div>
+          </div>
+          <div id="accBride" class="accordion-item">
+            <button class="accordion-trigger bride" data-acc="accBride">
+              <span>신부측</span>
+              <span class="accordion-chevron">⌄</span>
+            </button>
+            <div id="accBrideBody" class="accordion-body">
+        <div class="account-row">
+          <div class="account-info">
+            <div class="account-holder">신부 · 김윤지</div>
+            <div class="account-detail">iM뱅크 508-10-237699-2</div>
+          </div>
+          <button class="copy-pill" data-copy-account="iM뱅크 508-10-237699-2">복사</button>
+        </div>
+      
+        <div class="account-row">
+          <div class="account-info">
+            <div class="account-holder">신부 혼주 · 김형우</div>
+            <div class="account-detail">은행명 계좌번호를 입력해 주세요</div>
+          </div>
+          <button class="copy-pill" data-copy-account="은행명 계좌번호를 입력해 주세요">복사</button>
+        </div>
+      
+        <div class="account-row">
+          <div class="account-info">
+            <div class="account-holder">신부 혼주 · 이세연</div>
+            <div class="account-detail">은행명 계좌번호를 입력해 주세요</div>
+          </div>
+          <button class="copy-pill" data-copy-account="은행명 계좌번호를 입력해 주세요">복사</button>
+        </div>
+      </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 7. Gallery -->
+      <section id="sec-gallery" class="section">
+        <div class="section-eyebrow">Gallery</div>
+        <h2 class="section-title">우리의 순간</h2>
+        <div id="galleryGrid" class="gallery-grid"></div>
+        <button id="galleryMoreBtn" class="gallery-more-btn" style="display: none;">더 보기 ⌄</button>
+      </section>
+
+      <!-- 8. Guest Snap -->
+      <section id="sec-snap" class="section">
+        <div class="section-eyebrow">Guest Snap</div>
+        <h2 class="section-title">하객 스냅</h2>
+        <div class="snap-card">
+          <div id="snapOpenBadge" class="snap-badge">예식 당일 업로드</div>
+          <h3 class="snap-title">소중한 순간을 함께 나눠주세요.</h3>
+          <p id="snapDescText" class="snap-desc">하객분들의 시선으로 담은 따뜻한 사진과 영상을
+마음껏 나눠주시면 감사하겠습니다.</p>
+          <button id="openSnapBtn" class="cta-btn rose-solid">사진 및 영상 업로드</button>
+        </div>
+      </section>
+
+      <!-- 6. RSVP -->
+      <section id="sec-rsvp" class="section tinted">
+        <div class="section-eyebrow">RSVP</div>
+        <h2 class="section-title">참석 여부 전달</h2>
+        <p id="rsvpDescText" class="rsvp-desc">원활한 예식 준비와 식사 안내를 위해
+참석 여부를 미리 알려주시면 감사하겠습니다.</p>
+        <button id="openRsvpModalBtn" class="cta-btn">참석 여부 전달</button>
+      </section>
+
+      <!-- 9. Footer -->
+      <footer class="footer">
+        <div class="footer-actions">
+          <button id="footerShareBtn" class="footer-chip">링크 복사</button>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <!-- Floating Stack -->
+  <div class="fab-stack">
+    <button id="fabEditBtn" class="fab-edit-pill hidden" aria-label="청첩장 직접 편집">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 20h9"></path>
+        <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
+      </svg>
+      <span>편집</span>
+    </button>
+    <button id="fabShareBtn" class="fab-circle" aria-label="공유하기 / QR 보기">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="18" cy="5" r="3"></circle>
+        <circle cx="6" cy="12" r="3"></circle>
+        <circle cx="18" cy="19" r="3"></circle>
+        <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line>
+        <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
+      </svg>
+    </button>
+    <button id="fabTopBtn" class="fab-circle top-btn" aria-label="맨 위로 이동">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="18 15 12 9 6 15"></polyline>
+      </svg>
+    </button>
+  </div>
+
+  <!-- Navigation Drawer -->
+  <div id="navDrawerBackdrop" class="drawer-backdrop"></div>
+  <nav id="navDrawer" class="nav-drawer" aria-label="청첩장 메뉴">
+    <div style="display:flex;align-items:center;justify-content:space-between;padding-bottom:12px;border-bottom:1px solid var(--line);">
+      <span style="font-size:0.9rem;color:var(--rose-title);font-weight:700;">바로가기</span>
+      <button id="menuCloseBtn" class="icon-btn" aria-label="메뉴 닫기">✕</button>
+    </div>
+    <ul class="nav-drawer-list">
+      <li><button class="nav-drawer-link" data-jump="sec-main">메인</button></li>
+      <li><button class="nav-drawer-link" data-jump="sec-greeting">인사말</button></li>
+      <li><button class="nav-drawer-link" data-jump="sec-calendar">예식 안내</button></li>
+      <li><button class="nav-drawer-link" data-jump="sec-location">오시는 길</button></li>
+      <li><button class="nav-drawer-link" data-jump="sec-account">마음 전하실 곳</button></li>
+      <li><button class="nav-drawer-link" data-jump="sec-gallery">갤러리</button></li>
+      <li><button class="nav-drawer-link" data-jump="sec-snap">하객 스냅</button></li>
+      <li><button class="nav-drawer-link" data-jump="sec-rsvp">참석 여부 전달</button></li>
+    </ul>
+  </nav>
+
+  <!-- RSVP Prompt Popup Modal (Initial Gentle Nudge) -->
+  <div id="rsvpPopupModal" class="modal-backdrop">
+    <div class="modal-card">
+      <button class="modal-close" data-close="rsvpPopupModal" aria-label="닫기">✕</button>
+      <div class="section-eyebrow" style="margin-bottom:4px;">RSVP Notice</div>
+      <h3 class="modal-title">참석 여부 전달</h3>
+      <p class="modal-text">귀한 걸음으로 축복해 주실 분들을 위해<br>식사와 자리를 정성껏 준비하려 합니다.<br>참석 여부를 회신해 주시면 감사하겠습니다.</p>
+      <hr class="dashed-divider">
+      <div id="rsvpPopupSummary" style="font-size:0.84rem;color:var(--text);margin-bottom:16px;line-height:1.7;">
+        <span style="color:var(--groom);font-weight:700;">신랑 김진현</span>
+        <span style="margin:0 8px;"></span>
+        <span style="color:var(--bride);font-weight:700;">신부 김윤지</span><br>
+        2027년 4월 25일 일요일 오후 12시 30분<br>
+        퀸벨호텔 3층 프라임홀
+      </div>
+      <button id="rsvpPopupGoBtn" class="cta-btn">참석 여부 전달하기</button>
+      <div class="modal-footer-row">
+        <button id="rsvpHideTodayBtn" class="modal-text-btn">오늘 하루 보지 않기</button>
+        <button class="modal-text-btn" data-close="rsvpPopupModal">닫기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Contact Modal -->
+  <div id="contactModal" class="modal-backdrop">
+    <div class="modal-card">
+      <button class="modal-close" data-close="contactModal" aria-label="닫기">✕</button>
+      <h3 class="modal-title">연락하기</h3>
+      <div id="contactModalBody">
+        <div class="contact-group-label groom">신랑측</div>
+        
+        <div class="contact-row">
+          <div><strong>혼주</strong> <span style="margin-left:4px;">김종일</span></div>
+          <div class="contact-btns">
+            <button type="button" class="contact-action" onclick="launchPhoneScheme('tel', '01000000002')">전화</button>
+            <button type="button" class="contact-action" onclick="launchPhoneScheme('sms', '01000000002')">문자</button>
+          </div>
+        </div>
+      
+        
+        <div class="contact-row">
+          <div><strong>혼주</strong> <span style="margin-left:4px;">박단희</span></div>
+          <div class="contact-btns">
+            <button type="button" class="contact-action" onclick="launchPhoneScheme('tel', '01000000003')">전화</button>
+            <button type="button" class="contact-action" onclick="launchPhoneScheme('sms', '01000000003')">문자</button>
+          </div>
+        </div>
+      
+        <div class="contact-group-label bride">신부측</div>
+        
+        <div class="contact-row">
+          <div><strong>혼주</strong> <span style="margin-left:4px;">김형우</span></div>
+          <div class="contact-btns">
+            <button type="button" class="contact-action" onclick="launchPhoneScheme('tel', '01038004379')">전화</button>
+            <button type="button" class="contact-action" onclick="launchPhoneScheme('sms', '01038004379')">문자</button>
+          </div>
+        </div>
+      
+        
+        <div class="contact-row">
+          <div><strong>혼주</strong> <span style="margin-left:4px;">이세연</span></div>
+          <div class="contact-btns">
+            <button type="button" class="contact-action" onclick="launchPhoneScheme('tel', '01065044985')">전화</button>
+            <button type="button" class="contact-action" onclick="launchPhoneScheme('sms', '01065044985')">문자</button>
+          </div>
+        </div>
+      
+      </div>
+    </div>
+  </div>
+
+  <!-- RSVP Form Modal -->
+  <div id="rsvpFormModal" class="modal-backdrop">
+    <div class="modal-card">
+      <button class="modal-close" data-close="rsvpFormModal" aria-label="닫기">✕</button>
+      <h3 class="modal-title" style="margin-bottom:18px;">참석 여부 전달</h3>
+
+      <div id="rsvpDirectFormWrap">
+        <div class="form-field">
+          <label class="form-label">어느 측 하객이신가요?</label>
+          <div class="radio-row">
+            <button type="button" class="radio-pill active-groom" data-side="신랑">신랑</button>
+            <button type="button" class="radio-pill" data-side="신부">신부</button>
+          </div>
+        </div>
+        <div class="form-field">
+          <label class="form-label">성함</label>
+          <input id="rsvpGuestName" class="form-input" type="text" placeholder="홍길동">
+        </div>
+        <div class="form-field">
+          <label class="form-label">참석 여부</label>
+          <div class="radio-row">
+            <button type="button" class="radio-pill active-neutral" data-attend="참석">참석</button>
+            <button type="button" class="radio-pill" data-attend="미참석">미참석</button>
+          </div>
+        </div>
+        <div class="editor-row-2">
+          <div class="form-field">
+            <label class="form-label">참석 인원(본인 포함)</label>
+            <select id="rsvpGuestCount" class="form-select">
+              <option value="1">1명</option>
+              <option value="2">2명</option>
+              <option value="3">3명</option>
+              <option value="4">4명</option>
+              <option value="5">5명 이상</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label class="form-label">식사 여부</label>
+            <select id="rsvpMeal" class="form-select">
+              <option value="예정">식사 예정</option>
+              <option value="식사 없이 참석">식사 없이 참석</option>
+              <option value="미정">미정</option>
+            </select>
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin:14px 0 16px;text-align:left;font-family:var(--font-sans);font-size:0.78rem;color:var(--text);">
+          <label style="display:inline-flex;align-items:center;gap:7px;cursor:pointer;line-height:1.3;">
+            <input id="rsvpPrivacyCheck" type="checkbox" style="width:15px;height:15px;accent-color:#1f1f1f;cursor:pointer;">
+            <span>(필수) 개인정보 수집 및 활용 동의</span>
+          </label>
+          <button id="openPrivacyModalBtn" type="button" style="background:none;border:none;padding:2px 0;color:var(--text-sub);font-family:var(--font-sans);font-size:0.74rem;text-decoration:underline;cursor:pointer;white-space:nowrap;">[자세히 보기]</button>
+        </div>
+        <button id="submitRsvpBtn" class="cta-btn" style="max-width:none;">제출하기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Privacy Terms Modal -->
+  <div id="privacyModal" class="modal-backdrop" style="z-index:1060;">
+    <div class="modal-card" style="text-align:left;padding:26px 24px 28px;">
+      <button class="modal-close" data-close="privacyModal" aria-label="닫기">✕</button>
+      <h3 class="modal-title" style="text-align:center;margin:6px 0 22px;font-size:1rem;">(필수) 개인정보 수집 및 활용 동의</h3>
+      <div style="font-family:var(--font-sans);font-size:0.84rem;color:var(--text);line-height:1.65;display:flex;flex-direction:column;gap:16px;">
+        <div>
+          <div style="font-weight:600;margin-bottom:3px;">[수집 항목]</div>
+          <div style="color:var(--text-sub);">이름, 전화번호 등 RSVP에 입력된 항목</div>
+        </div>
+        <div>
+          <div style="font-weight:600;margin-bottom:3px;">[이용 목적]</div>
+          <div style="color:var(--text-sub);">결혼식 참석 여부 확인 및 관련 서비스 제공</div>
+        </div>
+        <div>
+          <div style="font-weight:600;margin-bottom:3px;">[보유 및 이용 기간]</div>
+          <div style="color:var(--text-sub);">동의일로부터 청첩장 유효기간 동안</div>
+        </div>
+        <div>
+          <div style="font-weight:600;margin-bottom:3px;">[동의 거부권 및 불이익 사항]</div>
+          <div style="color:var(--text-sub);">동의 거부 시 서비스 이용 불가</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Guest Snap Direct Upload Modal (No Login Required) -->
+  <div id="snapModal" class="modal-backdrop">
+    <div class="modal-card">
+      <button class="modal-close" data-close="snapModal" aria-label="닫기">✕</button>
+      <h3 class="modal-title" style="margin-bottom:8px;">사진 및 영상 업로드</h3>
+      <p class="modal-text" style="margin-bottom:14px;">소중한 순간은 신랑·신부에게로 전달됩니다.</p>
+
+      <div class="form-field">
+        <label class="form-label">보내시는 분 성함 (선택)</label>
+        <input id="snapUploaderName" class="form-input" type="text" placeholder="예: 홍길동">
+      </div>
+
+      <div class="form-field">
+        <label for="snapFileInput" style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:22px 14px;border:1px dashed #bdbdbd;border-radius:12px;background:#f8f8f8;color:#444;font-family:var(--font-sans);font-size:0.82rem;cursor:pointer;">
+          <span style="font-size:1.35rem;line-height:1;">+</span>
+          <span>사진 · 영상 선택하기</span>
+          <span style="font-size:0.7rem;color:var(--text-muted);">여러 장 동시 선택 가능 · 파일당 25MB 권장</span>
+        </label>
+        <input id="snapFileInput" type="file" accept="image/*,video/*" multiple="" style="display:none;">
+      </div>
+
+      <div id="snapSelectedList" style="text-align:left;max-height:120px;overflow-y:auto;margin-bottom:12px;font-family:var(--font-sans);font-size:0.76rem;color:var(--text-sub);display:flex;flex-direction:column;gap:4px;"></div>
+
+      <div id="snapUploadProgress" style="display:none;margin-bottom:10px;font-family:var(--font-sans);font-size:0.78rem;color:var(--text);font-weight:600;"></div>
+
+      <button id="snapUploadSubmitBtn" type="button" class="cta-btn rose-solid" style="max-width:none;">업로드하기</button>
+    </div>
+  </div>
+
+  <!-- QR Code Modal -->
+  <div id="qrModal" class="modal-backdrop">
+    <div class="modal-card">
+      <button class="modal-close" data-close="qrModal" aria-label="닫기">✕</button>
+      <h3 class="modal-title">모바일 청첩장 QR 코드</h3>
+      <p class="modal-text" style="margin-bottom:8px;">인쇄용 청첩장이나 안내 배너에<br>아래 QR 코드를 넣어 활용하세요.</p>
+      <div id="qrPreviewContainer" class="qr-preview-box"></div>
+      <div id="qrUrlLabel" style="font-family:var(--font-sans);font-size:0.72rem;color:var(--text-muted);word-break:break-all;margin-bottom:12px;"></div>
+      <button id="downloadQrBtn" class="cta-btn" style="max-width:none;">QR 이미지 저장</button>
+      <div style="margin-top:8px;">
+        <button id="copyShareUrlBtn" class="mini-link-btn">청첩장 주소 복사하기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Gallery Lightbox -->
+  <div id="lightbox" class="lightbox-backdrop" aria-hidden="true">
+    <div class="lightbox-panel" role="dialog" aria-modal="true" aria-label="갤러리 크게 보기">
+      <button id="lbCloseBtn" class="lb-close-btn" aria-label="닫기">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+          <line x1="5" y1="5" x2="19" y2="19"></line>
+          <line x1="19" y1="5" x2="5" y2="19"></line>
+        </svg>
+      </button>
+      <div id="lbStage" class="lightbox-stage">
+        <button id="lbPrevBtn" class="lb-nav-btn lb-nav-prev" aria-label="이전 사진">
+          <svg width="22" height="32" viewBox="0 0 20 32" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="15 4 5 16 15 28"></polyline>
+          </svg>
+        </button>
+        <div id="lbTrack" class="lightbox-track"></div>
+        <button id="lbNextBtn" class="lb-nav-btn lb-nav-next" aria-label="다음 사진">
+          <svg width="22" height="32" viewBox="0 0 20 32" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="5 4 15 16 5 28"></polyline>
+          </svg>
+        </button>
+      </div>
+      <div class="lb-progress-track">
+        <div id="lbProgressFill" class="lb-progress-fill"></div>
+      </div>
+      <div class="lb-footer">
+        <span id="lbCounter">1 / 6</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Self-Editable Visual Panel -->
+  <aside id="editorPanel" class="editor-panel" aria-label="청첩장 직접 편집 패널">
+    <div class="editor-header">
+      <span class="editor-header-title">청첩장 직접 편집</span>
+      <button id="editorCloseBtn" class="icon-btn" aria-label="편집 닫기">✕</button>
+    </div>
+    <div class="editor-tabs">
+      <button class="editor-tab" data-etab="basic">기본·인사</button>
+      <button class="editor-tab" data-etab="google">구글폼·QR</button>
+      <button class="editor-tab" data-etab="account">계좌·교통</button>
+      <button class="editor-tab active" data-etab="media">사진·설정</button>
+    </div>
+    <div class="editor-body">
+      <!-- Tab 1: Basic -->
+      <div id="epane-basic" class="editor-pane">
+        <div class="editor-tip">수정 내용은 오른쪽 화면에 <strong>즉시 반영</strong>됩니다. 완료 후 아래 <strong>[HTML 파일 다운로드]</strong>를 눌러 호스팅에 올리시면 됩니다.</div>
+        <div class="editor-row-2">
+          <div class="form-field">
+            <label class="form-label">신랑 성함</label>
+            <input id="edGroomName" class="form-input" type="text">
+          </div>
+          <div class="form-field">
+            <label class="form-label">신부 성함</label>
+            <input id="edBrideName" class="form-input" type="text">
+          </div>
+        </div>
+        <div class="editor-row-2">
+          <div class="form-field">
+            <label class="form-label">예식 날짜</label>
+            <input id="edWeddingDate" class="form-input" type="date">
+          </div>
+          <div class="form-field">
+            <label class="form-label">예식 시간</label>
+            <input id="edWeddingTime" class="form-input" type="time">
+          </div>
+        </div>
+        <div class="form-field">
+          <label class="form-label">예식장 이름 / 홀</label>
+          <input id="edVenueName" class="form-input" type="text">
+        </div>
+        <div class="form-field">
+          <label class="form-label">예식장 주소</label>
+          <input id="edVenueAddress" class="form-input" type="text">
+        </div>
+        <div class="form-field">
+          <label class="form-label">인사말 제목</label>
+          <input id="edGreetingTitle" class="form-input" type="text">
+        </div>
+        <div class="form-field">
+          <label class="form-label">인사말 내용</label>
+          <textarea id="edGreetingBody" class="form-textarea" style="min-height:110px;"></textarea>
+        </div>
+        <div class="editor-row-2">
+          <div class="form-field">
+            <label class="form-label">신랑 부모님</label>
+            <input id="edGroomParents" class="form-input" type="text" placeholder="김철수 · 이영희">
+          </div>
+          <div class="form-field">
+            <label class="form-label">신부 부모님</label>
+            <input id="edBrideParents" class="form-input" type="text" placeholder="박정호 · 최미숙">
+          </div>
+        </div>
+        <div class="editor-row-2">
+          <div class="form-field">
+            <label class="form-label">신랑 아버지 연락처</label>
+            <input id="edGroomFatherPhone" class="form-input" type="tel" placeholder="010-0000-0000">
+          </div>
+          <div class="form-field">
+            <label class="form-label">신랑 어머니 연락처</label>
+            <input id="edGroomMotherPhone" class="form-input" type="tel" placeholder="010-0000-0000">
+          </div>
+        </div>
+        <div class="editor-row-2">
+          <div class="form-field">
+            <label class="form-label">신부 아버지 연락처</label>
+            <input id="edBrideFatherPhone" class="form-input" type="tel" placeholder="010-0000-0000">
+          </div>
+          <div class="form-field">
+            <label class="form-label">신부 어머니 연락처</label>
+            <input id="edBrideMotherPhone" class="form-input" type="tel" placeholder="010-0000-0000">
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 2: Google Forms & QR -->
+      <div id="epane-google" class="editor-pane">
+        <div class="editor-tip">
+          <strong>구글 폼/시트 연결 안내</strong><br>
+          1. RSVP용 구글 폼을 만들고 응답을 구글 시트에 연결하세요.<br>
+          2. 하객 스냅용 구글 폼에 [파일 업로드] 질문을 추가하세요.<br>
+          3. Apps Script 웹앱 URL을 넣으면 청첩장 안에서 바로 시트로 전송됩니다.
+        </div>
+        <div class="form-field">
+          <label class="form-label">RSVP 구글 폼 링크 (URL)</label>
+          <input id="edRsvpFormUrl" class="form-input" type="url" placeholder="https://forms.gle/...">
+        </div>
+        <div class="form-field">
+          <label class="form-label">RSVP Apps Script 웹앱 URL (선택)</label>
+          <input id="edRsvpScriptUrl" class="form-input" type="url" placeholder="https://script.google.com/macros/s/.../exec">
+        </div>
+        <div class="form-field">
+          <label class="form-label">게스트스냅 Apps Script 웹앱 URL (로그인 없는 업로드)</label>
+          <input id="edSnapScriptUrl" class="form-input" type="url" placeholder="https://script.google.com/macros/s/.../exec">
+        </div>
+        <div class="form-field">
+          <label class="form-label">게스트스냅 오픈 배지 문구</label>
+          <input id="edSnapBadge" class="form-input" type="text">
+        </div>
+        <div class="form-field">
+          <label class="form-label">촬영 미션 (한 줄에 하나씩)</label>
+          <textarea id="edSnapMissions" class="form-textarea"></textarea>
+        </div>
+        <div class="form-field">
+          <label class="form-label">배포할 청첩장 URL (QR 코드 생성용)</label>
+          <input id="edPublicUrl" class="form-input" type="url" placeholder="https://내청첩장.netlify.app">
+        </div>
+        <button id="edPreviewQrBtn" class="editor-secondary-btn" style="width:100%;">입력한 주소로 QR 코드 확인</button>
+      </div>
+
+      <!-- Tab 3: Accounts & Transport -->
+      <div id="epane-account" class="editor-pane">
+        <div class="form-field">
+          <label class="form-label" style="color:var(--groom);">신랑측 계좌 (은행 / 계좌번호 / 예금주)</label>
+          <div id="edGroomAccounts">
+        <div class="editor-account-card">
+          <div class="editor-row-2" style="margin-bottom:6px;">
+            <input class="form-input" data-aside="groom" data-aidx="0" data-afield="role" value="신랑" placeholder="구분">
+            <input class="form-input" data-aside="groom" data-aidx="0" data-afield="holder" value="김진현" placeholder="예금주">
+          </div>
+          <div class="editor-row-2">
+            <input class="form-input" data-aside="groom" data-aidx="0" data-afield="bank" value="은행명" placeholder="은행">
+            <input class="form-input" data-aside="groom" data-aidx="0" data-afield="number" value="계좌번호를 입력해 주세요" placeholder="계좌번호">
+          </div>
+        </div>
+      
+        <div class="editor-account-card">
+          <div class="editor-row-2" style="margin-bottom:6px;">
+            <input class="form-input" data-aside="groom" data-aidx="1" data-afield="role" value="신랑 혼주" placeholder="구분">
+            <input class="form-input" data-aside="groom" data-aidx="1" data-afield="holder" value="김종일" placeholder="예금주">
+          </div>
+          <div class="editor-row-2">
+            <input class="form-input" data-aside="groom" data-aidx="1" data-afield="bank" value="은행명" placeholder="은행">
+            <input class="form-input" data-aside="groom" data-aidx="1" data-afield="number" value="계좌번호를 입력해 주세요" placeholder="계좌번호">
+          </div>
+        </div>
+      
+        <div class="editor-account-card">
+          <div class="editor-row-2" style="margin-bottom:6px;">
+            <input class="form-input" data-aside="groom" data-aidx="2" data-afield="role" value="신랑 혼주" placeholder="구분">
+            <input class="form-input" data-aside="groom" data-aidx="2" data-afield="holder" value="박단희" placeholder="예금주">
+          </div>
+          <div class="editor-row-2">
+            <input class="form-input" data-aside="groom" data-aidx="2" data-afield="bank" value="은행명" placeholder="은행">
+            <input class="form-input" data-aside="groom" data-aidx="2" data-afield="number" value="계좌번호를 입력해 주세요" placeholder="계좌번호">
+          </div>
+        </div>
+      </div>
+        </div>
+        <div class="form-field">
+          <label class="form-label" style="color:var(--bride);">신부측 계좌 (은행 / 계좌번호 / 예금주)</label>
+          <div id="edBrideAccounts">
+        <div class="editor-account-card">
+          <div class="editor-row-2" style="margin-bottom:6px;">
+            <input class="form-input" data-aside="bride" data-aidx="0" data-afield="role" value="신부" placeholder="구분">
+            <input class="form-input" data-aside="bride" data-aidx="0" data-afield="holder" value="김윤지" placeholder="예금주">
+          </div>
+          <div class="editor-row-2">
+            <input class="form-input" data-aside="bride" data-aidx="0" data-afield="bank" value="은행명" placeholder="은행">
+            <input class="form-input" data-aside="bride" data-aidx="0" data-afield="number" value="계좌번호를 입력해 주세요" placeholder="계좌번호">
+          </div>
+        </div>
+      
+        <div class="editor-account-card">
+          <div class="editor-row-2" style="margin-bottom:6px;">
+            <input class="form-input" data-aside="bride" data-aidx="1" data-afield="role" value="신부 혼주" placeholder="구분">
+            <input class="form-input" data-aside="bride" data-aidx="1" data-afield="holder" value="김형우" placeholder="예금주">
+          </div>
+          <div class="editor-row-2">
+            <input class="form-input" data-aside="bride" data-aidx="1" data-afield="bank" value="은행명" placeholder="은행">
+            <input class="form-input" data-aside="bride" data-aidx="1" data-afield="number" value="계좌번호를 입력해 주세요" placeholder="계좌번호">
+          </div>
+        </div>
+      
+        <div class="editor-account-card">
+          <div class="editor-row-2" style="margin-bottom:6px;">
+            <input class="form-input" data-aside="bride" data-aidx="2" data-afield="role" value="신부 혼주" placeholder="구분">
+            <input class="form-input" data-aside="bride" data-aidx="2" data-afield="holder" value="이세연" placeholder="예금주">
+          </div>
+          <div class="editor-row-2">
+            <input class="form-input" data-aside="bride" data-aidx="2" data-afield="bank" value="은행명" placeholder="은행">
+            <input class="form-input" data-aside="bride" data-aidx="2" data-afield="number" value="계좌번호를 입력해 주세요" placeholder="계좌번호">
+          </div>
+        </div>
+      </div>
+        </div>
+        <div class="form-field">
+          <label class="form-label">지하철 안내</label>
+          <textarea id="edSubway" class="form-textarea" style="min-height:58px;"></textarea>
+        </div>
+        <div class="form-field">
+          <label class="form-label">버스 안내</label>
+          <textarea id="edBus" class="form-textarea" style="min-height:58px;"></textarea>
+        </div>
+        <div class="form-field">
+          <label class="form-label">주차 · 자차 안내</label>
+          <textarea id="edParking" class="form-textarea" style="min-height:58px;"></textarea>
+        </div>
+      </div>
+
+      <!-- Tab 4: Photos & Settings -->
+      <div id="epane-media" class="editor-pane active">
+        <div class="form-field">
+          <label class="form-label">메인 히어로 사진 교체</label>
+          <input id="edHeroFile" class="form-input" type="file" accept="image/*">
+        </div>
+        <div class="form-field">
+          <label class="form-label">갤러리 사진 관리 (<span id="edGalleryCount">24 / 24장</span> · 최대 15장)</label>
+          <div id="edGalleryGrid" class="editor-photo-grid">
+            <div class="editor-photo-item">
+              <img src="images/01.jpg" alt="사진 1">
+              <button class="editor-photo-del" data-delphoto="0" aria-label="사진 삭제">✕</button>
+            </div>
+            <div class="editor-photo-item">
+              <img src="images/02.jpg" alt="사진 2">
+              <button class="editor-photo-del" data-delphoto="1" aria-label="사진 삭제">✕</button>
+            </div>
+            <div class="editor-photo-item">
+              <img src="images/03.jpg" alt="사진 3">
+              <button class="editor-photo-del" data-delphoto="2" aria-label="사진 삭제">✕</button>
+            </div>
+            <div class="editor-photo-item">
+              <img src="images/04.jpg" alt="사진 4">
+              <button class="editor-photo-del" data-delphoto="3" aria-label="사진 삭제">✕</button>
+            </div>
+            <div class="editor-photo-item">
+              <img src="images/05.jpg" alt="사진 5">
+              <button class="editor-photo-del" data-delphoto="4" aria-label="사진 삭제">✕</button>
+            </div>
+            <div class="editor-photo-item">
+              <img src="images/06.jpg" alt="사진 6">
+              <button class="editor-photo-del" data-delphoto="5" aria-label="사진 삭제">✕</button>
+            </div>
+            <div class="editor-photo-item">
+              <img src="images/07.jpg" alt="사진 7">
+              <button class="editor-photo-del" data-delphoto="6" aria-label="사진 삭제">✕</button>
+            </div>
+            <div class="editor-photo-item">
+              <img src="images/08.jpg" alt="사진 8">
+              <button class="editor-photo-del" data-delphoto="7" aria-label="사진 삭제">✕</button>
+            </div>
+            <div class="editor-photo-item">
+              <img src="images/09.jpg" alt="사진 9">
+              <button class="editor-photo-del" data-delphoto="8" aria-label="사진 삭제">✕</button>
+            </div>
+            <div class="editor-photo-item">
+              <img src="images/10.jpg" alt="사진 10">
+              <button class="editor-photo-del" data-delphoto="9" aria-label="사진 삭제">✕</button>
+            </div>
+            <div class="editor-photo-item">
+              <img src="images/11.jpg" alt="사진 11">
+              <button class="editor-photo-del" data-delphoto="10" aria-label="사진 삭제">✕</button>
+            </div>
+            <div class="editor-photo-item">
+              <img src="images/12.jpg" alt="사진 12">
+              <button class="editor-photo-del" data-delphoto="11" aria-label="사진 삭제">✕</button>
+            </div>
+            <div class="editor-photo-item">
+              <img src="images/13.jpg" alt="사진 13">
+              <button class="editor-photo-del" data-delphoto="12" aria-label="사진 삭제">✕</button>
+            </div>
+            <div class="editor-photo-item">
+              <img src="images/14.jpg" alt="사진 14">
+              <button class="editor-photo-del" data-delphoto="13" aria-label="사진 삭제">✕</button>
+            </div>
+            <div class="editor-photo-item">
+              <img src="images/15.jpg" alt="사진 15">
+              <button class="editor-photo-del" data-delphoto="14" aria-label="사진 삭제">✕</button>
+            </div>
+            <div class="editor-photo-item">
+              <img src="images/16.jpg" alt="사진 16">
+              <button class="editor-photo-del" data-delphoto="15" aria-label="사진 삭제">✕</button>
+            </div>
+            <div class="editor-photo-item">
+              <img src="images/17.jpg" alt="사진 17">
+              <button class="editor-photo-del" data-delphoto="16" aria-label="사진 삭제">✕</button>
+            </div>
+            <div class="editor-photo-item">
+              <img src="images/18.jpg" alt="사진 18">
+              <button class="editor-photo-del" data-delphoto="17" aria-label="사진 삭제">✕</button>
+            </div>
+            <div class="editor-photo-item">
+              <img src="images/19.jpg" alt="사진 19">
+              <button class="editor-photo-del" data-delphoto="18" aria-label="사진 삭제">✕</button>
+            </div>
+            <div class="editor-photo-item">
+              <img src="images/20.jpg" alt="사진 20">
+              <button class="editor-photo-del" data-delphoto="19" aria-label="사진 삭제">✕</button>
+            </div>
+            <div class="editor-photo-item">
+              <img src="images/21.jpg" alt="사진 21">
+              <button class="editor-photo-del" data-delphoto="20" aria-label="사진 삭제">✕</button>
+            </div>
+            <div class="editor-photo-item">
+              <img src="images/22.jpg" alt="사진 22">
+              <button class="editor-photo-del" data-delphoto="21" aria-label="사진 삭제">✕</button>
+            </div>
+            <div class="editor-photo-item">
+              <img src="images/23.jpg" alt="사진 23">
+              <button class="editor-photo-del" data-delphoto="22" aria-label="사진 삭제">✕</button>
+            </div>
+            <div class="editor-photo-item">
+              <img src="images/24.jpg" alt="사진 24">
+              <button class="editor-photo-del" data-delphoto="23" aria-label="사진 삭제">✕</button>
+            </div></div>
+          <input id="edGalleryFiles" class="form-input" type="file" accept="image/*" multiple="">
+        </div>
+        <div class="form-field">
+          <label class="form-label">내보내기 시 플로팅 [편집] 버튼 표시</label>
+          <select id="edShowEditFab" class="form-select">
+            <option value="true">표시함 (편집용)</option>
+            <option value="false">숨김 (하객 배포용 · ?edit=1로만 열기)</option>
+          </select>
+        </div>
+        <button id="edResetBtn" class="editor-secondary-btn" style="width:100%;color:#b45353;">예시 기본값으로 초기화</button>
+      </div>
+    </div>
+    <div class="editor-footer">
+      <button id="downloadHtmlBtn" class="editor-primary-btn">편집된 index.html 다운로드</button>
+      <button id="edCopyConfigBtn" class="editor-secondary-btn">설정복사</button>
+    </div>
+  </aside>
+
+  <!-- Toast -->
+  <div id="toast" class="toast"></div>
+
+  <script>
+    /* =====================================================================
+       ★ 여기가 직접 수정할 수 있는 설정 영역 (DEFAULT_CONFIG) 입니다 ★
+       메모장이나 VS Code로 열어서 이 안의 내용만 수정해도 바로 반영됩니다.
+       또는 사이트 우측 하단 [편집] 버튼 / 주소 뒤 ?edit=1 로 편하게 수정하세요.
+       ===================================================================== */
+    const DEFAULT_CONFIG = {
+  "groom": {
+    "name": "김진현",
+    "shortName": "김진현",
+    "enName": "Minjun",
+    "parents": "김종일 · 박단희",
+    "relation": "아들",
+    "phone": "010-0000-0001",
+    "fatherPhone": "010-0000-0002",
+    "motherPhone": "010-0000-0003"
+  },
+  "bride": {
+    "name": "김윤지",
+    "shortName": "김윤지",
+    "enName": "Seoyeon",
+    "parents": "김형우 · 이세연",
+    "relation": "딸",
+    "phone": "010-0000-0011",
+    "fatherPhone": "010-3800-4379",
+    "motherPhone": "010-6504-4985"
+  },
+  "weddingDate": "2027-04-25",
+  "weddingTime": "12:30",
+  "venue": {
+    "name": "퀸벨호텔 3층 프라임홀",
+    "shortName": "퀸벨호텔",
+    "address": "대구광역시 동구 동촌로 200",
+    "lat": 35.88241,
+    "lng": 128.662109
+  },
+  "splashText": "결혼합니다",
+  "heroScriptText": "Happy wedding day",
+  "greetingTitle": "초대합니다.",
+  "greetingBody": "우연처럼 시작된 만남이\n서로의 평생을 약속하는 인연이 되었습니다.\n\n새로운 출발을 약속하는 자리에\n소중한 분들을 모시고자 합니다.\n\n귀한 걸음으로 함께해 주시면 감사하겠습니다.",
+  "transport": {
+    "parking": "제1주차장: 동구 동촌로 200, 퀸벨호텔\n제2주차장: 동구 방촌동 822-2, 주차 후 셔틀버스 탑승\n5분 간격으로 셔틀버스 운행",
+    "subway": "1호선 해안역 하차 후 3번 출구\n대경선 동대구역 하차 후 대중교통 이용",
+    "bus": "618, 719, 805, 818, 836, 동구1, 동구3\n퀸벨호텔 앞 또는 퀸벨호텔 건너 정류장 하차",
+    "train": "동대구역 하차 후 대중교통 이용"
+  },
+  "groomAccounts": [
+    {
+      "role": "신랑",
+      "holder": "김진현",
+      "bank": "은행명",
+      "number": "계좌번호를 입력해 주세요"
+    },
+    {
+      "role": "신랑 혼주",
+      "holder": "김종일",
+      "bank": "은행명",
+      "number": "계좌번호를 입력해 주세요"
+    },
+    {
+      "role": "신랑 혼주",
+      "holder": "박단희",
+      "bank": "은행명",
+      "number": "계좌번호를 입력해 주세요"
+    }
+  ],
+  "brideAccounts": [
+    {
+      "role": "신부",
+      "holder": "김윤지",
+      "bank": "iM뱅크",
+      "number": "508-10-237699-2"
+    },
+    {
+      "role": "신부 혼주",
+      "holder": "김형우",
+      "bank": "은행명",
+      "number": "계좌번호를 입력해 주세요"
+    },
+    {
+      "role": "신부 혼주",
+      "holder": "이세연",
+      "bank": "은행명",
+      "number": "계좌번호를 입력해 주세요"
+    }
+  ],
+  "google": {
+    "rsvpFormUrl": "",
+    "rsvpScriptUrl": "https://script.google.com/macros/s/AKfycbyUPFHo5dQ6hPiBu_YqWNvPZ4nBWiFMk7j8GCU2Klm3yyyezpRtoUKTMxPfRclbguR0/exec",
+    "snapScriptUrl": "https://script.google.com/macros/s/AKfycbzj1boUoWpFiQM5-ajpWcJayGS5x_A7qlVb2s0HRjzfLJzErgcfX2EaP-s63SXkJC1Y/exec",
+    "snapUploadUrl": "",
+    "publicUrl": "https://younjinhyeon.netlify.app",
+    "kakaoJsKey": ""
+  },
+  "guestSnap": {
+    "openBadge": "예식 당일 업로드",
+    "desc": "하객분들의 시선으로 담은 따뜻한 사진과 영상을\n마음껏 나눠주시면 감사하겠습니다.",
+    "missions": []
+  },
+  "heroPhoto": "images/hero.jpg",
+  "galleryPhotos": [
+    "images/01.jpg",
+    "images/02.jpg",
+    "images/03.jpg",
+    "images/04.jpg",
+    "images/05.jpg",
+    "images/06.jpg",
+    "images/07.jpg",
+    "images/08.jpg",
+    "images/09.jpg",
+    "images/10.jpg",
+    "images/11.jpg",
+    "images/12.jpg",
+    "images/13.jpg",
+    "images/14.jpg",
+    "images/15.jpg",
+    "images/16.jpg",
+    "images/17.jpg",
+    "images/18.jpg",
+    "images/19.jpg",
+    "images/20.jpg",
+    "images/21.jpg",
+    "images/22.jpg",
+    "images/23.jpg",
+    "images/24.jpg"
+  ],
+  "showEditButton": false
+};
+    /* ========================== 설정 영역 끝 ========================== */
+
+    const STORAGE_KEY = "wedding_invite_custom_config_v12_upload";
+    const HIDE_RSVP_POPUP_KEY = "wedding_invite_hide_rsvp_date";
+
+    let config = loadConfig();
+    let showAllGallery = false;
+    let lightboxIndex = 0;
+    let rsvpState = { side: "신랑", attend: "참석" };
+    let rsvpPopupShown = false;
+
+
+
+    function clone(obj) {
+      return JSON.parse(JSON.stringify(obj));
+    }
+
+    function loadConfig() {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved) {
+          return Object.assign(clone(DEFAULT_CONFIG), JSON.parse(saved));
+        }
+      } catch (e) {}
+      return clone(DEFAULT_CONFIG);
+    }
+
+    function saveConfig() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+      } catch (e) {}
+    }
+
+    function escapeHtml(str) {
+      return String(str || "").replace(/[&<>"']/g, s => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      }[s]));
+    }
+
+    function formatKoreanDateTime(dateStr, timeStr) {
+      const parts = (dateStr || "2027-05-15").split("-").map(Number);
+      const tparts = (timeStr || "13:00").split(":").map(Number);
+      const y = parts[0] || 2027;
+      const m = parts[1] || 5;
+      const d = parts[2] || 15;
+      const hh = tparts[0] != null ? tparts[0] : 13;
+      const mm = tparts[1] != null ? tparts[1] : 0;
+      const dt = new Date(y, m - 1, d, hh, mm);
+      const days = ["일", "월", "화", "수", "목", "금", "토"];
+      const dow = days[dt.getDay()];
+      const ampm = hh < 12 ? "오전" : "오후";
+      const h12 = hh % 12 === 0 ? 12 : hh % 12;
+      const mText = mm > 0 ? ` ${mm}분` : "";
+      return {
+        full: `${y}년 ${m}월 ${d}일 ${dow}요일 ${ampm} ${h12}시${mText}`,
+        dot: `${y}. ${String(m).padStart(2, "0")}. ${String(d).padStart(2, "0")}`,
+        sub: `${dow}요일 ${ampm} ${h12}시${mText}`,
+        target: dt,
+        year: y,
+        month: m,
+        day: d
+      };
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(el._t);
+      el._t = setTimeout(() => el.classList.remove("show"), 2300);
+    }
+
+    function copyText(text, successMsg) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => showToast(successMsg)).catch(() => fallbackCopy(text, successMsg));
+      } else {
+        fallbackCopy(text, successMsg);
+      }
+    }
+
+    function fallbackCopy(text, successMsg) {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.left = "-9999px";
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand("copy");
+        showToast(successMsg);
+      } catch (e) {
+        showToast("복사에 실패했습니다.");
+      }
+      document.body.removeChild(ta);
+    }
+
+    function formatParkingHtml(text) {
+      const lines = String(text || "").split("\n");
+      const hasLabeled = lines.some(l => /^제\d+주차장\s*:/.test(l.trim()));
+      if (!hasLabeled) return escapeHtml(text);
+      let rows = [];
+      for (const raw of lines) {
+        const line = raw.trim();
+        if (!line) continue;
+        const m = line.match(/^(제\d+주차장\s*:)\s*(.*)$/);
+        if (m) {
+          rows.push({ label: m[1], vals: [m[2]] });
+        } else if (rows.length > 0) {
+          rows[rows.length - 1].vals.push(line);
+        } else {
+          rows.push({ label: "", vals: [line] });
+        }
+      }
+      return `<div class="parking-grid">${rows.map(r =>
+        `<div class="parking-label">${escapeHtml(r.label)}</div><div class="parking-val">${r.vals.map(v => `<div class="parking-val-line">${escapeHtml(v)}</div>`).join("")}</div>`
+      ).join("")}</div>`;
+    }
+
+    /* Render Invitation */
+    function renderAll() {
+      const info = formatKoreanDateTime(config.weddingDate, config.weddingTime);
+      document.title = "결혼합니다";
+
+      // Splash & Header & Hero
+      document.getElementById("heroPhotoImg").src = config.heroPhoto;
+
+      document.getElementById("heroCoupleText").innerHTML = `<span>${escapeHtml(config.groom.name)}</span><span>${escapeHtml(config.bride.name)}</span>`;
+      document.getElementById("heroDateTimeText").textContent = info.full;
+      document.getElementById("heroVenueText").textContent = config.venue.name;
+
+      // Greeting & Family
+      document.getElementById("greetingTitle").textContent = config.greetingTitle;
+      document.getElementById("greetingBody").textContent = config.greetingBody;
+      document.getElementById("familyBlock").innerHTML = `
+        <div class="family-row">
+          <span class="family-parents">${escapeHtml(config.groom.parents)}</span>
+          <span class="family-relation">의 ${escapeHtml(config.groom.relation)}</span>
+          <span class="family-child groom-color">${escapeHtml(config.groom.name)}</span>
+        </div>
+        <div class="family-row">
+          <span class="family-parents">${escapeHtml(config.bride.parents)}</span>
+          <span class="family-relation">의 ${escapeHtml(config.bride.relation)}</span>
+          <span class="family-child bride-color">${escapeHtml(config.bride.name)}</span>
+        </div>
+      `;
+
+      // Calendar
+      document.getElementById("calHeadingDate").textContent = "2027년 4월 25일";
+      document.getElementById("calHeadingSub").textContent = info.sub;
+      renderCalendar(info.year, info.month, info.day);
+
+      // Location
+      document.getElementById("venueNameText").innerHTML = '퀸벨호텔<div style="font-size:0.9rem;font-weight:500;margin-top:2px;">3층 프라임홀</div>';
+      document.getElementById("venueAddressText").innerHTML = '대구광역시 동구 동촌로 200';
+      document.getElementById("mapPinVenueLabel").textContent = config.venue.shortName || config.venue.name;
+      const q = encodeURIComponent(`${config.venue.shortName || config.venue.name} ${config.venue.address}`);
+      const naverEl = document.getElementById("navNaver");
+      if (naverEl && naverEl.tagName === "A") {
+        naverEl.href = `https://map.naver.com/p/search/${q}`;
+      }
+
+
+      document.getElementById("transportList").innerHTML = `
+        <div>
+          <div class="transport-item-title">주차</div>
+          <div class="transport-item-desc">${formatParkingHtml(config.transport.parking)}</div>
+        </div>
+        <div>
+          <div class="transport-item-title">지하철</div>
+          <div class="transport-item-desc">${escapeHtml(config.transport.subway)}</div>
+        </div>
+        <div>
+          <div class="transport-item-title">버스</div>
+          <div class="transport-item-desc">${escapeHtml(config.transport.bus)}</div>
+        </div>
+        ${config.transport.train ? `<div><div class="transport-item-title">기차</div><div class="transport-item-desc">${escapeHtml(config.transport.train)}</div></div>` : ""}
+        <div style="font-size:0.76rem;color:var(--text-muted);padding-top:4px;">주차장 혼잡이 예상되오니 대중교통 이용을 권장 드립니다.</div>
+      `;
+
+      // Accounts
+      renderAccountList("accGroomBody", config.groomAccounts);
+      renderAccountList("accBrideBody", config.brideAccounts);
+
+      document.getElementById("rsvpPopupSummary").innerHTML = `
+        <span style="color:var(--groom);font-weight:700;">신랑 ${escapeHtml(config.groom.name)}</span>
+        <span style="margin:0 8px;"></span>
+        <span style="color:var(--bride);font-weight:700;">신부 ${escapeHtml(config.bride.name)}</span><br />
+        ${escapeHtml(info.full)}<br />
+        ${escapeHtml(config.venue.name)}
+      `;
+
+      // Gallery
+      renderGallery();
+
+      // Guest Snap
+      document.getElementById("snapOpenBadge").textContent = config.guestSnap.openBadge;
+      document.getElementById("snapDescText").textContent = config.guestSnap.desc;
+
+      // Footer
+
+      // Edit button visibility
+      const params = new URLSearchParams(window.location.search);
+      const forceEdit = params.get("edit") === "1";
+      const fabEdit = document.getElementById("fabEditBtn");
+      if (config.showEditButton || forceEdit) {
+        fabEdit.classList.remove("hidden");
+      } else {
+        fabEdit.classList.add("hidden");
+      }
+
+      // Contacts modal body
+      document.getElementById("contactModalBody").innerHTML = `
+        <div class="contact-group-label groom">신랑측</div>
+        ${contactRowHtml("혼주", config.groom.parents.split("·")[0]?.trim() || "신랑 아버지", config.groom.fatherPhone)}
+        ${contactRowHtml("혼주", config.groom.parents.split("·")[1]?.trim() || "신랑 어머니", config.groom.motherPhone)}
+        <div class="contact-group-label bride">신부측</div>
+        ${contactRowHtml("혼주", config.bride.parents.split("·")[0]?.trim() || "신부 아버지", config.bride.fatherPhone)}
+        ${contactRowHtml("혼주", config.bride.parents.split("·")[1]?.trim() || "신부 어머니", config.bride.motherPhone)}
+      `;
+    }
+
+    function contactRowHtml(label, name, phone) {
+      const cleanPhone = String(phone || "").replace(/[^0-9+]/g, "");
+      return `
+        <div class="contact-row">
+          <div><strong>${escapeHtml(label)}</strong> <span style="margin-left:4px;">${escapeHtml(name)}</span></div>
+          <div class="contact-btns">
+            <button type="button" class="contact-action" onclick="launchPhoneScheme('tel', '${escapeHtml(cleanPhone)}')">전화</button>
+            <button type="button" class="contact-action" onclick="launchPhoneScheme('sms', '${escapeHtml(cleanPhone)}')">문자</button>
+          </div>
+        </div>
+      `;
+    }
+    function launchPhoneScheme(scheme, phone) {
+      if (!phone) {
+        showToast("등록된 전화번호가 없습니다.");
+        return;
+      }
+      window.location.href = `${scheme}:${phone}`;
+    }
+
+    function renderCalendar(year, month, day) {
+      const grid = document.getElementById("calendarGrid");
+      const dows = ["일", "월", "화", "수", "목", "금", "토"];
+      const firstDow = new Date(year, month - 1, 1).getDay();
+      const lastDate = new Date(year, month, 0).getDate();
+      let html = dows.map((d, i) => `<div class="cal-dow ${i === 0 ? "sun" : ""}">${d}</div>`).join("");
+      for (let i = 0; i < firstDow; i++) html += `<div class="cal-cell"></div>`;
+      for (let d = 1; d <= lastDate; d++) {
+        const dow = (firstDow + d - 1) % 7;
+        const isTarget = d === day;
+        html += `<div class="cal-cell ${dow === 0 ? "sun" : ""} ${isTarget ? "selected" : ""}"><span>${d}</span></div>`;
+      }
+      grid.innerHTML = html;
+    }
+
+
+
+    function renderAccountList(elId, list) {
+      const container = document.getElementById(elId);
+      container.innerHTML = (list || []).map(acc => `
+        <div class="account-row">
+          <div class="account-info">
+            <div class="account-holder">${escapeHtml(acc.role)} · ${escapeHtml(acc.holder)}</div>
+            <div class="account-detail">${escapeHtml(acc.bank)} ${escapeHtml(acc.number)}</div>
+          </div>
+          <button class="copy-pill" data-copy-account="${escapeHtml(acc.bank)} ${escapeHtml(acc.number)}">복사</button>
+        </div>
+      `).join("");
+      container.querySelectorAll("[data-copy-account]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          copyText(btn.getAttribute("data-copy-account"), "계좌번호가 복사되었습니다.");
+        });
+      });
+    }
+
+    const MAX_GALLERY_SLOTS = 24;
+
+    let galleryValidPhotos = null;
+    let galleryProbeKey = "";
+
+    function probeGalleryPhotos(rawPhotos, onDone) {
+      const list = rawPhotos.slice(0, MAX_GALLERY_SLOTS).filter(Boolean);
+      const key = list.join("|");
+      if (galleryProbeKey === key && Array.isArray(galleryValidPhotos)) {
+        onDone(galleryValidPhotos);
+        return;
+      }
+      galleryProbeKey = key;
+      const results = new Array(list.length).fill(null);
+      let remaining = list.length;
+      if (remaining === 0) {
+        galleryValidPhotos = [];
+        onDone(galleryValidPhotos);
+        return;
+      }
+      list.forEach((src, i) => {
+        // Data URLs (from inline editor uploads) are immediately valid
+        if (src.startsWith("data:")) {
+          results[i] = src;
+          remaining--;
+          if (remaining === 0) {
+            galleryValidPhotos = results.filter(Boolean);
+            onDone(galleryValidPhotos);
+          }
+          return;
+        }
+        const img = new Image();
+        img.onload = () => {
+          results[i] = src;
+          remaining--;
+          if (remaining === 0) {
+            galleryValidPhotos = results.filter(Boolean);
+            onDone(galleryValidPhotos);
+          }
+        };
+        img.onerror = () => {
+          remaining--;
+          if (remaining === 0) {
+            galleryValidPhotos = results.filter(Boolean);
+            onDone(galleryValidPhotos);
+          }
+        };
+        img.src = src;
+      });
+    }
+
+    function paintGallery(photos) {
+      const grid = document.getElementById("galleryGrid");
+      const moreBtn = document.getElementById("galleryMoreBtn");
+      const total = photos.length;
+      const visibleCount = showAllGallery ? total : Math.min(9, total);
+      let html = "";
+      for (let i = 0; i < visibleCount; i++) {
+        html += `
+          <button class="gallery-thumb" data-gidx="${i}" aria-label="사진 ${i + 1} 크게 보기">
+            <img src="${photos[i]}" alt="웨딩 갤러리 사진 ${i + 1}" loading="lazy" />
+          </button>`;
+      }
+      grid.innerHTML = html;
+      grid.querySelectorAll("[data-gidx]").forEach(btn => {
+        btn.addEventListener("click", () => openLightbox(Number(btn.getAttribute("data-gidx"))));
+      });
+      if (total > 9) {
+        moreBtn.style.display = "inline-flex";
+        moreBtn.textContent = showAllGallery ? "접기 ⌃" : "더 보기 ⌄";
+      } else {
+        moreBtn.style.display = "none";
+      }
+    }
+
+    function renderGallery() {
+      const moreBtn = document.getElementById("galleryMoreBtn");
+      moreBtn.style.display = "none";
+      probeGalleryPhotos(config.galleryPhotos || [], valid => {
+        paintGallery(valid);
+      });
+    }
+
+    /* Lightbox (Infinite Horizontal Slide + Zero Zoom) */
+    let lbTotal = 0;
+    let lbTrackIndex = 1; // 1-based when looping (0 = clone of last, lbTotal+1 = clone of first)
+    let lbIsDragging = false;
+    let lbIsAnimating = false;
+    let lbStartX = 0;
+    let lbStartY = 0;
+    let lbDeltaX = 0;
+    let lbLastTapTime = 0;
+    let lbSavedOverflow = "";
+
+    function updateLightboxMeta() {
+      if (!lbTotal) return;
+      let realIdx = lbTrackIndex - 1;
+      if (lbTotal === 1) realIdx = 0;
+      else if (lbTrackIndex === 0) realIdx = lbTotal - 1;
+      else if (lbTrackIndex === lbTotal + 1) realIdx = 0;
+      lightboxIndex = realIdx;
+      const counter = document.getElementById("lbCounter");
+      if (counter) counter.textContent = `${realIdx + 1} / ${lbTotal}`;
+      const fill = document.getElementById("lbProgressFill");
+      if (fill) fill.style.width = `${((realIdx + 1) / lbTotal) * 100}%`;
+    }
+
+    function setLightboxTranslate(offsetPx, animate) {
+      const track = document.getElementById("lbTrack");
+      if (!track) return;
+      track.style.transition = animate ? "transform 0.32s cubic-bezier(0.25, 0.8, 0.25, 1)" : "none";
+      track.style.transform = `translate3d(${offsetPx}px, 0, 0)`;
+    }
+
+    function positionLightboxSlide(animate) {
+      const stage = document.getElementById("lbStage");
+      if (!stage) return;
+      const w = stage.clientWidth || Math.min(window.innerWidth, 420);
+      setLightboxTranslate(-lbTrackIndex * w, animate);
+      updateLightboxMeta();
+    }
+
+    function buildLightboxSlides(photos) {
+      const track = document.getElementById("lbTrack");
+      track.innerHTML = "";
+      lbTotal = photos.length;
+      const list = lbTotal > 1 ? [photos[lbTotal - 1], ...photos, photos[0]] : [...photos];
+      list.forEach((src, i) => {
+        const slide = document.createElement("div");
+        slide.className = "lightbox-slide";
+        const img = document.createElement("img");
+        img.src = src;
+        img.alt = "웨딩 사진 크게 보기";
+        img.draggable = false;
+        slide.appendChild(img);
+        track.appendChild(slide);
+      });
+      const prevBtn = document.getElementById("lbPrevBtn");
+      const nextBtn = document.getElementById("lbNextBtn");
+      if (prevBtn) prevBtn.style.display = lbTotal > 1 ? "flex" : "none";
+      if (nextBtn) nextBtn.style.display = lbTotal > 1 ? "flex" : "none";
+    }
+
+    function openLightbox(idx) {
+      const photos = Array.isArray(galleryValidPhotos) ? galleryValidPhotos : (config.galleryPhotos || []).filter(Boolean);
+      if (!photos.length) return;
+      const lb = document.getElementById("lightbox");
+      const wasOpen = lb.classList.contains("open");
+      if (!wasOpen) {
+        buildLightboxSlides(photos);
+        lbSavedOverflow = document.body.style.overflow;
+        document.body.style.overflow = "hidden";
+        lb.classList.add("open");
+        lb.setAttribute("aria-hidden", "false");
+        const realIdx = (idx + photos.length) % photos.length;
+        lbTrackIndex = lbTotal > 1 ? realIdx + 1 : 0;
+        lbIsAnimating = false;
+        positionLightboxSlide(false);
+      } else {
+        slideLightboxTo(idx);
+      }
+    }
+
+    function slideLightboxStep(step) {
+      if (lbTotal <= 1 || lbIsAnimating) return;
+      lbIsAnimating = true;
+      lbTrackIndex += step;
+      positionLightboxSlide(true);
+    }
+
+    function slideLightboxTo(idx) {
+      if (lbTotal <= 1 || lbIsAnimating) return;
+      const targetReal = (idx + lbTotal) % lbTotal;
+      lbTrackIndex = targetReal + 1;
+      lbIsAnimating = true;
+      positionLightboxSlide(true);
+    }
+
+    function closeLightbox() {
+      const lb = document.getElementById("lightbox");
+      if (!lb.classList.contains("open")) return;
+      lb.classList.remove("open");
+      lb.setAttribute("aria-hidden", "true");
+      document.body.style.overflow = lbSavedOverflow || "";
+      lbIsDragging = false;
+      lbIsAnimating = false;
+    }
+
+    /* Accordion */
+    document.querySelectorAll(".accordion-trigger").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const id = btn.getAttribute("data-acc");
+        const item = document.getElementById(id);
+        const body = item.querySelector(".accordion-body");
+        const isOpen = item.classList.contains("open");
+        if (isOpen) {
+          item.classList.remove("open");
+          body.style.maxHeight = "0px";
+        } else {
+          item.classList.add("open");
+          body.style.maxHeight = body.scrollHeight + "px";
+        }
+      });
+    });
+
+
+
+    /* Modals helpers */
+    function openModal(id) {
+      document.getElementById(id).classList.add("open");
+    }
+    function closeModal(id) {
+      document.getElementById(id).classList.remove("open");
+    }
+    document.querySelectorAll("[data-close]").forEach(btn => {
+      btn.addEventListener("click", () => closeModal(btn.getAttribute("data-close")));
+    });
+    document.querySelectorAll(".modal-backdrop").forEach(bd => {
+      bd.addEventListener("click", e => {
+        if (e.target === bd) bd.classList.remove("open");
+      });
+    });
+
+    /* QR Rendering */
+    function renderQrModal() {
+      const targetUrl = (config.google.publicUrl || "").trim() || window.location.href.split("?")[0];
+      const box = document.getElementById("qrPreviewContainer");
+      const label = document.getElementById("qrUrlLabel");
+      label.textContent = targetUrl;
+      box.innerHTML = "";
+      if (typeof QRCode !== "undefined") {
+        try {
+          new QRCode(box, {
+            text: targetUrl,
+            width: 156,
+            height: 156,
+            colorDark: "#383737",
+            colorLight: "#ffffff",
+            correctLevel: QRCode.CorrectLevel.H
+          });
+        } catch (e) {
+          box.innerHTML = `<div style="font-family:var(--font-sans);font-size:0.78rem;color:var(--text-muted);">QR 생성 중 오류가 발생했습니다.</div>`;
+        }
+      } else {
+        box.innerHTML = `<div style="font-family:var(--font-sans);font-size:0.78rem;color:var(--text-muted);">인터넷 연결 후 QR 코드를 생성할 수 있습니다.</div>`;
+      }
+      openModal("qrModal");
+    }
+
+    /* Editor Drawer Sync */
+    function populateEditorFields() {
+      document.getElementById("edGroomName").value = config.groom.name;
+      document.getElementById("edBrideName").value = config.bride.name;
+      document.getElementById("edWeddingDate").value = config.weddingDate;
+      document.getElementById("edWeddingTime").value = config.weddingTime;
+      document.getElementById("edVenueName").value = config.venue.name;
+      document.getElementById("edVenueAddress").value = config.venue.address;
+      document.getElementById("edGreetingTitle").value = config.greetingTitle;
+      document.getElementById("edGreetingBody").value = config.greetingBody;
+      document.getElementById("edGroomParents").value = config.groom.parents;
+      document.getElementById("edBrideParents").value = config.bride.parents;
+      document.getElementById("edGroomFatherPhone").value = config.groom.fatherPhone || "";
+      document.getElementById("edGroomMotherPhone").value = config.groom.motherPhone || "";
+      document.getElementById("edBrideFatherPhone").value = config.bride.fatherPhone || "";
+      document.getElementById("edBrideMotherPhone").value = config.bride.motherPhone || "";
+
+      document.getElementById("edRsvpFormUrl").value = config.google.rsvpFormUrl || "";
+      document.getElementById("edRsvpScriptUrl").value = config.google.rsvpScriptUrl || "";
+      document.getElementById("edSnapScriptUrl").value = config.google.snapScriptUrl || "";
+      document.getElementById("edSnapBadge").value = config.guestSnap.openBadge || "";
+      document.getElementById("edSnapMissions").value = (config.guestSnap.missions || []).join("\n");
+      document.getElementById("edPublicUrl").value = config.google.publicUrl || "";
+
+      document.getElementById("edSubway").value = config.transport.subway || "";
+      document.getElementById("edBus").value = config.transport.bus || "";
+      document.getElementById("edParking").value = config.transport.parking || "";
+      document.getElementById("edShowEditFab").value = String(config.showEditButton !== false);
+
+      renderEditorAccounts("edGroomAccounts", config.groomAccounts, "groom");
+      renderEditorAccounts("edBrideAccounts", config.brideAccounts, "bride");
+      renderEditorGallery();
+    }
+
+    function renderEditorAccounts(containerId, list, side) {
+      const wrap = document.getElementById(containerId);
+      wrap.innerHTML = list.map((acc, idx) => `
+        <div class="editor-account-card">
+          <div class="editor-row-2" style="margin-bottom:6px;">
+            <input class="form-input" data-aside="${side}" data-aidx="${idx}" data-afield="role" value="${escapeHtml(acc.role)}" placeholder="구분" />
+            <input class="form-input" data-aside="${side}" data-aidx="${idx}" data-afield="holder" value="${escapeHtml(acc.holder)}" placeholder="예금주" />
+          </div>
+          <div class="editor-row-2">
+            <input class="form-input" data-aside="${side}" data-aidx="${idx}" data-afield="bank" value="${escapeHtml(acc.bank)}" placeholder="은행" />
+            <input class="form-input" data-aside="${side}" data-aidx="${idx}" data-afield="number" value="${escapeHtml(acc.number)}" placeholder="계좌번호" />
+          </div>
+        </div>
+      `).join("");
+      wrap.querySelectorAll("input").forEach(inp => {
+        inp.addEventListener("input", () => {
+          const s = inp.getAttribute("data-aside");
+          const i = Number(inp.getAttribute("data-aidx"));
+          const f = inp.getAttribute("data-afield");
+          const arr = s === "groom" ? config.groomAccounts : config.brideAccounts;
+          arr[i][f] = inp.value;
+          saveConfig();
+          renderAll();
+        });
+      });
+    }
+
+    function renderEditorGallery() {
+      const grid = document.getElementById("edGalleryGrid");
+      const photos = (config.galleryPhotos || []).slice(0, MAX_GALLERY_SLOTS);
+      const countEl = document.getElementById("edGalleryCount");
+      if (countEl) countEl.textContent = `${photos.length} / ${MAX_GALLERY_SLOTS}장`;
+      let html = "";
+      for (let i = 0; i < MAX_GALLERY_SLOTS; i++) {
+        if (photos[i]) {
+          html += `
+            <div class="editor-photo-item">
+              <img src="${photos[i]}" alt="사진 ${i + 1}" />
+              <button class="editor-photo-del" data-delphoto="${i}" aria-label="사진 삭제">✕</button>
+            </div>`;
+        } else {
+          html += `<div class="editor-photo-empty">${String(i + 1).padStart(2, "0")}</div>`;
+        }
+      }
+      grid.innerHTML = html;
+      grid.querySelectorAll("[data-delphoto]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const idx = Number(btn.getAttribute("data-delphoto"));
+          config.galleryPhotos.splice(idx, 1);
+          saveConfig();
+          renderEditorGallery();
+          renderAll();
+        });
+      });
+    }
+
+    function bindEditorInputs() {
+      const bind = (id, fn) => {
+        document.getElementById(id).addEventListener("input", e => {
+          fn(e.target.value);
+          saveConfig();
+          renderAll();
+        });
+      };
+      bind("edGroomName", v => { config.groom.name = v; config.groom.shortName = v; });
+      bind("edBrideName", v => { config.bride.name = v; config.bride.shortName = v; });
+      bind("edWeddingDate", v => config.weddingDate = v);
+      bind("edWeddingTime", v => config.weddingTime = v);
+      bind("edVenueName", v => { config.venue.name = v; config.venue.shortName = v.split(" ")[0] || v; });
+      bind("edVenueAddress", v => config.venue.address = v);
+      bind("edGreetingTitle", v => config.greetingTitle = v);
+      bind("edGreetingBody", v => config.greetingBody = v);
+      bind("edGroomParents", v => config.groom.parents = v);
+      bind("edBrideParents", v => config.bride.parents = v);
+      bind("edGroomFatherPhone", v => config.groom.fatherPhone = v.trim());
+      bind("edGroomMotherPhone", v => config.groom.motherPhone = v.trim());
+      bind("edBrideFatherPhone", v => config.bride.fatherPhone = v.trim());
+      bind("edBrideMotherPhone", v => config.bride.motherPhone = v.trim());
+      bind("edRsvpFormUrl", v => config.google.rsvpFormUrl = v.trim());
+      bind("edRsvpScriptUrl", v => config.google.rsvpScriptUrl = v.trim());
+      bind("edSnapScriptUrl", v => config.google.snapScriptUrl = v.trim());
+      bind("edSnapBadge", v => config.guestSnap.openBadge = v);
+      bind("edSnapMissions", v => config.guestSnap.missions = v.split("\n").map(s => s.trim()).filter(Boolean));
+      bind("edPublicUrl", v => config.google.publicUrl = v.trim());
+      bind("edSubway", v => config.transport.subway = v);
+      bind("edBus", v => config.transport.bus = v);
+      bind("edParking", v => config.transport.parking = v);
+
+      document.getElementById("edShowEditFab").addEventListener("change", e => {
+        config.showEditButton = e.target.value === "true";
+        saveConfig();
+        renderAll();
+      });
+
+      // Photo uploads -> resize cleanly to DataURL
+      document.getElementById("edHeroFile").addEventListener("change", e => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        compressImageFile(file, 1440, dataUrl => {
+          config.heroPhoto = dataUrl;
+          saveConfig();
+          renderAll();
+          showToast("메인 사진이 교체되었습니다.");
+        });
+      });
+
+      document.getElementById("edGalleryFiles").addEventListener("change", e => {
+        const files = Array.from(e.target.files || []);
+        if (!files.length) return;
+        const remaining = Math.max(0, MAX_GALLERY_SLOTS - (config.galleryPhotos || []).length);
+        if (remaining <= 0) {
+          showToast("최대 24장까지 등록할 수 있습니다. 기존 사진을 삭제 후 추가해 주세요.");
+          e.target.value = "";
+          return;
+        }
+        const toAdd = files.slice(0, remaining);
+        toAdd.forEach(file => {
+          compressImageFile(file, 1200, dataUrl => {
+            if (config.galleryPhotos.length < MAX_GALLERY_SLOTS) {
+              config.galleryPhotos.push(dataUrl);
+              saveConfig();
+              renderEditorGallery();
+              renderAll();
+            }
+          });
+        });
+        showToast(`${toAdd.length}장의 사진이 추가되었습니다.`);
+        e.target.value = "";
+      });
+    }
+
+    function compressImageFile(file, maxSize, callback) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const canvas = document.createElement("canvas");
+          let w = img.width, h = img.height;
+          if (w > maxSize || h > maxSize) {
+            if (w > h) { h = Math.round(h * maxSize / w); w = maxSize; }
+            else { w = Math.round(w * maxSize / h); h = maxSize; }
+          }
+          canvas.width = w;
+          canvas.height = h;
+          canvas.getContext("2d").drawImage(img, 0, 0, w, h);
+          callback(canvas.toDataURL("image/jpeg", 0.90));
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    }
+
+    /* Export Updated Standalone HTML */
+    function downloadEditedHtml() {
+      const docClone = document.documentElement.cloneNode(true);
+      // Close overlays and reset scroll animations in exported snapshot
+      docClone.querySelectorAll(".open").forEach(el => el.classList.remove("open"));
+      docClone.querySelectorAll(".in-view").forEach(el => {
+        el.classList.remove("in-view");
+        el.style.transitionDelay = "";
+      });
+
+      let html = "<!DOCTYPE html>\n" + docClone.outerHTML;
+      const serialized = JSON.stringify(config, null, 2);
+      const pattern = /const DEFAULT_CONFIG = \{[\s\S]*?\n    \};/;
+      if (pattern.test(html)) {
+        html = html.replace(pattern, () => `const DEFAULT_CONFIG = ${serialized};`);
+      }
+      const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "index.html";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast("편집된 index.html 파일을 다운로드했습니다.");
+    }
+
+    /* Wire Events */
+    function showRsvpPopupOnce() {
+      if (rsvpPopupShown) return;
+      rsvpPopupShown = true;
+      try {
+        const today = new Date().toISOString().slice(0, 10);
+        if (localStorage.getItem(HIDE_RSVP_POPUP_KEY) !== today) {
+          openModal("rsvpPopupModal");
+        }
+      } catch (e) {}
+    }
+
+
+
+
+
+    document.getElementById("contactModalBtn").addEventListener("click", () => openModal("contactModal"));
+    document.getElementById("copyAddressBtn").addEventListener("click", () => {
+      copyText(config.venue.address, "예식장 주소가 복사되었습니다.");
+    });
+
+    function triggerAppScheme(url) {
+      const a = document.createElement("a");
+      a.href = url;
+      a.style.display = "none";
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => a.remove(), 300);
+    }
+
+    function openTmapApp(e) {
+      e.preventDefault();
+      const name = config.venue.shortName || config.venue.name || "퀸벨호텔";
+      const lat = Number(config.venue.lat) || 35.882410;
+      const lng = Number(config.venue.lng) || 128.662109;
+      const ua = navigator.userAgent || "";
+      const isAndroid = /Android/i.test(ua);
+      const isIOS = /iPhone|iPad|iPod/i.test(ua);
+
+      if (isAndroid) {
+        triggerAppScheme(
+          "intent://route?goalname=" + encodeURIComponent(name) +
+          "&goalx=" + lng + "&goaly=" + lat +
+          "#Intent;scheme=tmap;package=com.skt.tmap.ku;end"
+        );
+      } else if (isIOS) {
+        triggerAppScheme("tmap://route?goalname=" + encodeURIComponent(name) + "&goalx=" + lng + "&goaly=" + lat);
+      } else {
+        showToast("모바일(스마트폰)에서 티맵 앱으로 바로 연결됩니다.");
+      }
+    }
+
+    function openKakaoMapApp(e) {
+      e.preventDefault();
+      const name = config.venue.shortName || config.venue.name || "퀸벨호텔";
+      const lat = Number(config.venue.lat) || 35.882410;
+      const lng = Number(config.venue.lng) || 128.662109;
+      const ua = navigator.userAgent || "";
+      const isAndroid = /Android/i.test(ua);
+      const isIOS = /iPhone|iPad|iPod/i.test(ua);
+      const webFallback = "https://map.kakao.com/link/map/" + encodeURIComponent(name) + "," + lat + "," + lng;
+
+      if (isAndroid) {
+        triggerAppScheme(
+          "intent://look?p=" + lat + "," + lng +
+          "#Intent;scheme=kakaomap;package=net.daum.android.map;end"
+        );
+      } else if (isIOS) {
+        triggerAppScheme("kakaomap://look?p=" + lat + "," + lng);
+      } else {
+        window.open(webFallback, "_blank", "noopener");
+      }
+    }
+
+    function openNaverMapApp(e) {
+      e.preventDefault();
+      const name = config.venue.shortName || config.venue.name || "퀸벨호텔";
+      const lat = Number(config.venue.lat) || 35.882410;
+      const lng = Number(config.venue.lng) || 128.662109;
+      const ua = navigator.userAgent || "";
+      const isAndroid = /Android/i.test(ua);
+      const isIOS = /iPhone|iPad|iPod/i.test(ua);
+      const appName = encodeURIComponent((config.google && config.google.publicUrl) ? config.google.publicUrl : "https://younjinhyeon.netlify.app");
+      const webFallback = "https://map.naver.com/p/search/" + encodeURIComponent(name + " " + (config.venue.address || ""));
+
+      if (isAndroid) {
+        triggerAppScheme(
+          "intent://place?lat=" + lat + "&lng=" + lng +
+          "&name=" + encodeURIComponent(name) + "&appname=" + appName +
+          "#Intent;scheme=nmap;package=com.nhn.android.nmap;end"
+        );
+      } else if (isIOS) {
+        triggerAppScheme("nmap://place?lat=" + lat + "&lng=" + lng + "&name=" + encodeURIComponent(name) + "&appname=" + appName);
+      } else {
+        window.open(webFallback, "_blank", "noopener");
+      }
+    }
+
+    document.getElementById("navTmap").addEventListener("click", openTmapApp);
+    document.getElementById("navKakao").addEventListener("click", openKakaoMapApp);
+
+
+    document.getElementById("openRsvpModalBtn").addEventListener("click", () => openModal("rsvpFormModal"));
+    document.getElementById("rsvpPopupGoBtn").addEventListener("click", () => {
+      closeModal("rsvpPopupModal");
+      openModal("rsvpFormModal");
+    });
+    document.getElementById("rsvpHideTodayBtn").addEventListener("click", () => {
+      try { localStorage.setItem(HIDE_RSVP_POPUP_KEY, new Date().toISOString().slice(0, 10)); } catch (e) {}
+      closeModal("rsvpPopupModal");
+    });
+
+    // RSVP modal side / attend pills
+    document.querySelectorAll("[data-side]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        rsvpState.side = btn.getAttribute("data-side");
+        document.querySelectorAll("[data-side]").forEach(b => b.className = "radio-pill");
+        btn.classList.add(rsvpState.side === "신랑" ? "active-groom" : "active-bride");
+      });
+    });
+    document.querySelectorAll("[data-attend]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        rsvpState.attend = btn.getAttribute("data-attend");
+        document.querySelectorAll("[data-attend]").forEach(b => b.className = "radio-pill");
+        btn.classList.add("active-neutral");
+      });
+    });
+
+    document.getElementById("openPrivacyModalBtn").addEventListener("click", () => {
+      openModal("privacyModal");
+    });
+
+    let rsvpSubmitting = false;
+    document.getElementById("submitRsvpBtn").addEventListener("click", async () => {
+      if (rsvpSubmitting) return;
+      const submitBtn = document.getElementById("submitRsvpBtn");
+      const origText = submitBtn.textContent;
+      const name = document.getElementById("rsvpGuestName").value.trim();
+      if (!name) {
+        showToast("성함을 입력해 주세요.");
+        return;
+      }
+      if (!document.getElementById("rsvpPrivacyCheck").checked) {
+        showToast("개인정보 수집 및 활용에 동의해 주세요.");
+        return;
+      }
+      const payload = {
+        side: rsvpState.side,
+        name,
+        attend: rsvpState.attend,
+        count: document.getElementById("rsvpGuestCount").value,
+        meal: document.getElementById("rsvpMeal").value,
+        submittedAt: new Date().toISOString()
+      };
+      if (config.google.rsvpScriptUrl) {
+        rsvpSubmitting = true;
+        submitBtn.disabled = true;
+        submitBtn.style.opacity = "0.65";
+        submitBtn.textContent = "전달 중...";
+        try {
+          await fetch(config.google.rsvpScriptUrl, {
+            method: "POST",
+            mode: "no-cors",
+            headers: { "Content-Type": "text/plain;charset=utf-8" },
+            body: JSON.stringify(payload)
+          });
+          showToast("참석 여부가 전달되었습니다.");
+          document.getElementById("rsvpGuestName").value = "";
+          closeModal("rsvpFormModal");
+        } catch (e) {
+          showToast("전송에 실패했습니다. 잠시 후 다시 시도해 주세요.");
+        } finally {
+          rsvpSubmitting = false;
+          submitBtn.disabled = false;
+          submitBtn.style.opacity = "1";
+          submitBtn.textContent = origText;
+        }
+      } else {
+        closeModal("rsvpFormModal");
+      }
+    });
+
+
+    // Gallery more & lightbox
+    document.getElementById("galleryMoreBtn").addEventListener("click", () => {
+      showAllGallery = !showAllGallery;
+      renderGallery();
+    });
+    document.getElementById("lbCloseBtn").addEventListener("click", closeLightbox);
+    document.getElementById("lbPrevBtn").addEventListener("click", () => slideLightboxStep(-1));
+    document.getElementById("lbNextBtn").addEventListener("click", () => slideLightboxStep(1));
+
+    const lbTrackEl = document.getElementById("lbTrack");
+    const lbStageEl = document.getElementById("lbStage");
+    const lbRootEl = document.getElementById("lightbox");
+
+    lbTrackEl.addEventListener("transitionend", () => {
+      lbIsAnimating = false;
+      if (lbTotal <= 1) return;
+      if (lbTrackIndex === 0) {
+        lbTrackIndex = lbTotal;
+        positionLightboxSlide(false);
+      } else if (lbTrackIndex === lbTotal + 1) {
+        lbTrackIndex = 1;
+        positionLightboxSlide(false);
+      }
+    });
+
+    // Touch swipe (horizontal only) + disable pinch/double-tap zoom
+    lbStageEl.addEventListener("touchstart", e => {
+      if (e.touches.length > 1) {
+        e.preventDefault();
+        return;
+      }
+      if (lbTotal <= 1 || lbIsAnimating) return;
+      lbIsDragging = true;
+      lbStartX = e.touches[0].clientX;
+      lbStartY = e.touches[0].clientY;
+      lbDeltaX = 0;
+      const w = lbStageEl.clientWidth || Math.min(window.innerWidth, 420);
+      setLightboxTranslate(-lbTrackIndex * w, false);
+    }, { passive: false });
+
+    lbStageEl.addEventListener("touchmove", e => {
+      if (e.touches.length > 1) {
+        e.preventDefault();
+        return;
+      }
+      if (!lbIsDragging) return;
+      const dx = e.touches[0].clientX - lbStartX;
+      const dy = e.touches[0].clientY - lbStartY;
+      if (Math.abs(dx) > Math.abs(dy)) {
+        e.preventDefault();
+        lbDeltaX = dx;
+        const w = lbStageEl.clientWidth || Math.min(window.innerWidth, 420);
+        setLightboxTranslate(-lbTrackIndex * w + dx, false);
+      }
+    }, { passive: false });
+
+    lbStageEl.addEventListener("touchend", e => {
+      const now = Date.now();
+      if (now - lbLastTapTime < 300) {
+        e.preventDefault();
+      }
+      lbLastTapTime = now;
+      if (!lbIsDragging) return;
+      lbIsDragging = false;
+      const w = lbStageEl.clientWidth || Math.min(window.innerWidth, 420);
+      const threshold = Math.max(40, w * 0.16);
+      if (lbDeltaX < -threshold) {
+        slideLightboxStep(1);
+      } else if (lbDeltaX > threshold) {
+        slideLightboxStep(-1);
+      } else {
+        positionLightboxSlide(true);
+      }
+      lbDeltaX = 0;
+    }, { passive: false });
+
+    // Desktop mouse drag swipe
+    lbStageEl.addEventListener("mousedown", e => {
+      if (lbTotal <= 1 || lbIsAnimating || e.button !== 0) return;
+      lbIsDragging = true;
+      lbStartX = e.clientX;
+      lbDeltaX = 0;
+      const w = lbStageEl.clientWidth || Math.min(window.innerWidth, 420);
+      setLightboxTranslate(-lbTrackIndex * w, false);
+    });
+    window.addEventListener("mousemove", e => {
+      if (!lbIsDragging) return;
+      lbDeltaX = e.clientX - lbStartX;
+      const w = lbStageEl.clientWidth || Math.min(window.innerWidth, 420);
+      setLightboxTranslate(-lbTrackIndex * w + lbDeltaX, false);
+    });
+    window.addEventListener("mouseup", () => {
+      if (!lbIsDragging) return;
+      lbIsDragging = false;
+      const w = lbStageEl.clientWidth || Math.min(window.innerWidth, 420);
+      const threshold = Math.max(40, w * 0.16);
+      if (lbDeltaX < -threshold) {
+        slideLightboxStep(1);
+      } else if (lbDeltaX > threshold) {
+        slideLightboxStep(-1);
+      } else {
+        positionLightboxSlide(true);
+      }
+      lbDeltaX = 0;
+    });
+
+    // Block pinch-zoom, double-tap zoom, ctrl+wheel zoom inside lightbox
+    ["gesturestart", "gesturechange", "gestureend", "dblclick"].forEach(evt => {
+      lbRootEl.addEventListener(evt, e => e.preventDefault(), { passive: false });
+    });
+    lbRootEl.addEventListener("wheel", e => {
+      if (e.ctrlKey || e.metaKey) e.preventDefault();
+    }, { passive: false });
+
+    // Keyboard navigation when lightbox is open
+    window.addEventListener("keydown", e => {
+      if (!lbRootEl.classList.contains("open")) return;
+      if (e.key === "Escape") closeLightbox();
+      else if (e.key === "ArrowLeft") slideLightboxStep(-1);
+      else if (e.key === "ArrowRight") slideLightboxStep(1);
+    });
+    window.addEventListener("resize", () => {
+      if (lbRootEl.classList.contains("open")) positionLightboxSlide(false);
+    });
+
+    // Global pinch-zoom prevention on invitation images (iOS Safari gesture events)
+    ["gesturestart", "gesturechange", "gestureend"].forEach(evt => {
+      document.addEventListener(evt, e => {
+        if (e.target && (e.target.closest("#lightbox") || e.target.closest(".gallery-grid") || e.target.tagName === "IMG")) {
+          e.preventDefault();
+        }
+      }, { passive: false });
+    });
+
+    // Guest Snap (Direct No-Login Upload to Google Drive via Apps Script)
+    let snapSelectedFiles = [];
+
+    function renderSnapSelectedList() {
+      const listEl = document.getElementById("snapSelectedList");
+      if (!snapSelectedFiles.length) {
+        listEl.innerHTML = "";
+        return;
+      }
+      listEl.innerHTML = snapSelectedFiles.map((f, idx) => {
+        const mb = (f.size / (1024 * 1024)).toFixed(1);
+        return `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:#fff;">
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(f.name)} (${mb}MB)</span>
+          <button type="button" data-rmsnap="${idx}" style="background:none;border:none;color:#888;cursor:pointer;font-size:0.8rem;padding:0 2px;">✕</button>
+        </div>`;
+      }).join("");
+      listEl.querySelectorAll("[data-rmsnap]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          snapSelectedFiles.splice(Number(btn.getAttribute("data-rmsnap")), 1);
+          renderSnapSelectedList();
+        });
+      });
+    }
+
+    function readFileAsBase64(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const res = String(reader.result || "");
+          const comma = res.indexOf(",");
+          resolve(comma >= 0 ? res.slice(comma + 1) : res);
+        };
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+    }
+
+    document.getElementById("openSnapBtn").addEventListener("click", () => {
+      document.getElementById("snapUploadProgress").style.display = "none";
+      renderSnapSelectedList();
+      openModal("snapModal");
+    });
+
+    document.getElementById("snapFileInput").addEventListener("change", e => {
+      const files = Array.from(e.target.files || []);
+      if (!files.length) return;
+      for (const f of files) {
+        if (f.size > 30 * 1024 * 1024) {
+          showToast(`${f.name} 파일이 30MB를 초과합니다.`);
+          continue;
+        }
+        snapSelectedFiles.push(f);
+      }
+      renderSnapSelectedList();
+      e.target.value = "";
+    });
+
+    document.getElementById("snapUploadSubmitBtn").addEventListener("click", async () => {
+      if (!snapSelectedFiles.length) {
+        showToast("업로드할 사진이나 영상을 선택해 주세요.");
+        return;
+      }
+      const scriptUrl = (config.google.snapScriptUrl || "").trim();
+      const uploader = document.getElementById("snapUploaderName").value.trim() || "익명";
+      const progressEl = document.getElementById("snapUploadProgress");
+      const submitBtn = document.getElementById("snapUploadSubmitBtn");
+
+      if (!scriptUrl) {
+        return;
+      }
+
+      submitBtn.disabled = true;
+      submitBtn.style.opacity = "0.6";
+      progressEl.style.display = "block";
+      let okCount = 0;
+
+      for (let i = 0; i < snapSelectedFiles.length; i++) {
+        const file = snapSelectedFiles[i];
+        progressEl.textContent = `${i + 1} / ${snapSelectedFiles.length} 업로드 중...`;
+        try {
+          const base64 = await readFileAsBase64(file);
+          const payload = {
+            uploader: uploader,
+            fileName: file.name,
+            mimeType: file.type || "application/octet-stream",
+            dataBase64: base64
+          };
+          await fetch(scriptUrl, {
+            method: "POST",
+            mode: "no-cors",
+            headers: { "Content-Type": "text/plain;charset=utf-8" },
+            body: JSON.stringify(payload)
+          });
+          okCount++;
+        } catch (err) {
+          showToast(`${file.name} 업로드 중 오류가 발생했습니다.`);
+        }
+      }
+
+      submitBtn.disabled = false;
+      submitBtn.style.opacity = "1";
+      progressEl.style.display = "none";
+
+      if (okCount > 0) {
+        showToast(`${okCount}개의 파일이 성공적으로 업로드되었습니다.`);
+        snapSelectedFiles = [];
+        document.getElementById("snapUploaderName").value = "";
+        renderSnapSelectedList();
+        closeModal("snapModal");
+      }
+    });
+
+    // QR & Share
+    document.getElementById("fabShareBtn").addEventListener("click", renderQrModal);
+    document.getElementById("footerShareBtn").addEventListener("click", () => {
+      copyText((config.google.publicUrl || "").trim() || window.location.href, "청첩장 링크가 복사되었습니다.");
+    });
+    document.getElementById("copyShareUrlBtn").addEventListener("click", () => {
+      copyText((config.google.publicUrl || "").trim() || window.location.href, "청첩장 링크가 복사되었습니다.");
+    });
+    document.getElementById("downloadQrBtn").addEventListener("click", () => {
+      const img = document.querySelector("#qrPreviewContainer img");
+      const canvas = document.querySelector("#qrPreviewContainer canvas");
+      const dataUrl = canvas ? canvas.toDataURL("image/png") : (img ? img.src : "");
+      if (!dataUrl) {
+        showToast("저장할 QR 코드가 없습니다.");
+        return;
+      }
+      const a = document.createElement("a");
+      a.href = dataUrl;
+      a.download = "wedding-qr.png";
+      a.click();
+      showToast("QR 이미지가 저장되었습니다.");
+    });
+
+    // Navigation Drawer
+    const navDrawer = document.getElementById("navDrawer");
+    const navBackdrop = document.getElementById("navDrawerBackdrop");
+    function closeNavDrawer() {
+      navDrawer.classList.remove("open");
+      navBackdrop.classList.remove("open");
+    }
+    document.getElementById("menuOpenBtn").addEventListener("click", () => {
+      navDrawer.classList.add("open");
+      navBackdrop.classList.add("open");
+    });
+    document.getElementById("menuCloseBtn").addEventListener("click", closeNavDrawer);
+    navBackdrop.addEventListener("click", closeNavDrawer);
+    document.querySelectorAll("[data-jump]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        closeNavDrawer();
+        const el = document.getElementById(btn.getAttribute("data-jump"));
+        if (el) el.scrollIntoView({ behavior: "smooth" });
+      });
+    });
+
+    // Scroll effects
+    const stickyHeader = document.getElementById("stickyHeader");
+    const fabTop = document.getElementById("fabTopBtn");
+    fabTop.addEventListener("click", () => window.scrollTo({ top: 0, behavior: "smooth" }));
+    window.addEventListener("scroll", () => {
+      const y = window.scrollY;
+      stickyHeader.classList.toggle("visible", y > 260);
+      fabTop.classList.toggle("visible", y > 420);
+
+    }, { passive: true });
+
+    // Section & top hero uniform slide-up fade-in
+    const revealTargets = Array.from(document.querySelectorAll(".reveal-up, .section"));
+    const observer = new IntersectionObserver(entries => {
+      entries.forEach(entry => {
+        if (entry.isIntersecting) {
+          const el = entry.target;
+          const idx = revealTargets.indexOf(el);
+          if (idx === 0) {
+            el.style.transitionDelay = "0.04s";
+          } else if (idx === 1) {
+            el.style.transitionDelay = "0.14s";
+          } else if (idx === 2) {
+            el.style.transitionDelay = "0.24s";
+          } else {
+            el.style.transitionDelay = "0s";
+          }
+          requestAnimationFrame(() => {
+            el.classList.add("in-view");
+          });
+          observer.unobserve(el);
+        }
+      });
+    }, { threshold: 0.08, rootMargin: "0px 0px -24px 0px" });
+    revealTargets.forEach(el => observer.observe(el));
+
+    // Editor Open/Close & Tabs
+    const editorPanel = document.getElementById("editorPanel");
+    function openEditor() {
+      populateEditorFields();
+      editorPanel.classList.add("open");
+    }
+    document.getElementById("fabEditBtn").addEventListener("click", openEditor);
+    document.getElementById("editorCloseBtn").addEventListener("click", () => editorPanel.classList.remove("open"));
+    document.querySelectorAll("[data-etab]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const t = btn.getAttribute("data-etab");
+        document.querySelectorAll("[data-etab]").forEach(b => b.classList.toggle("active", b === btn));
+        document.querySelectorAll(".editor-pane").forEach(p => p.classList.toggle("active", p.id === `epane-${t}`));
+      });
+    });
+    document.getElementById("edPreviewQrBtn").addEventListener("click", renderQrModal);
+    document.getElementById("downloadHtmlBtn").addEventListener("click", downloadEditedHtml);
+    document.getElementById("edCopyConfigBtn").addEventListener("click", () => {
+      copyText(`const DEFAULT_CONFIG = ${JSON.stringify(config, null, 2)};`, "설정이 클립보드에 복사되었습니다.");
+    });
+    document.getElementById("edResetBtn").addEventListener("click", () => {
+      config = clone(DEFAULT_CONFIG);
+      try { localStorage.removeItem(STORAGE_KEY); } catch (e) {}
+      populateEditorFields();
+      renderAll();
+      showToast("예시 기본값으로 초기화되었습니다.");
+    });
+
+    // Init
+    bindEditorInputs();
+    renderAll();
+
+    // Show RSVP popup when scrolling from calendar down to location (skip in ?edit=1)
+    const isEditQuery = new URLSearchParams(window.location.search).get("edit") === "1";
+    if (!isEditQuery) {
+      const locSection = document.getElementById("sec-location");
+      if (locSection && "IntersectionObserver" in window) {
+        const rsvpScrollObserver = new IntersectionObserver(entries => {
+          entries.forEach(entry => {
+            if (entry.isIntersecting) {
+              showRsvpPopupOnce();
+              rsvpScrollObserver.disconnect();
+            }
+          });
+        }, { threshold: 0.15 });
+        rsvpScrollObserver.observe(locSection);
+      }
+    }
+
+    // Open editor automatically if ?edit=1
+    if (new URLSearchParams(window.location.search).get("edit") === "1") {
+      setTimeout(openEditor, 1600);
+    }
+  </script>
+
+</body></html>
