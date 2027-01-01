@@ -2288,7 +2288,7 @@
     };
     /* ========================== 설정 영역 끝 ========================== */
 
-    const STORAGE_KEY = "wedding_invite_custom_config_v12_upload";
+    const STORAGE_KEY = "wedding_invite_custom_config_v13_final";
     const HIDE_RSVP_POPUP_KEY = "wedding_invite_hide_rsvp_date";
 
     let config = loadConfig();
@@ -2304,6 +2304,11 @@
     }
 
     function loadConfig() {
+      const isEditMode = new URLSearchParams(window.location.search).get("edit") === "1";
+      if (!isEditMode) {
+        // Guests always see the exact latest baked-in DEFAULT_CONFIG (never stale cache)
+        return clone(DEFAULT_CONFIG);
+      }
       try {
         const saved = localStorage.getItem(STORAGE_KEY);
         if (saved) {
