@@ -1,785 +1,22 @@
 <!DOCTYPE html>
-<html lang="ko"><head><script data-bard-client-injected="true">
-  document.addEventListener('input', (event) => {
-    if (event.target && (event.target.isContentEditable || event.target.hasAttribute('contenteditable'))) {
-      const clonedDoc = document.cloneNode(true);
-      const injectedScripts = clonedDoc.querySelectorAll('[data-bard-client-injected="true"]');
-      injectedScripts.forEach(el => el.remove());
-      window.parent.postMessage({
-        type: 'inlineEdit',
-        html: '<!DOCTYPE html>\n' + clonedDoc.documentElement.outerHTML
-      }, '*');
-    }
-  });
-</script><script data-bard-client-injected="true">(function(){'use strict';window.addEventListener("message",a=>{a.data&&a.data.type==="SUPPLEMENTAL_DATA_UPDATE"&&window.dispatchEvent(new CustomEvent("supplementaldataupdate",{detail:a.data.data}))});}).call(this);
-</script><script data-bard-client-injected="true">(function() {
-  const SCROLL_KEYS = new Set([
-    'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
-    ' ', 'Spacebar', 'PageUp', 'PageDown', 'Home', 'End',
-  ]);
-  const HORIZONTAL_KEYS = new Set(['ArrowLeft', 'ArrowRight']);
-
-  function isTextEntryTarget(target) {
-    if (!target) return false;
-    const tagName = target.tagName;
-    return tagName === 'INPUT' || tagName === 'TEXTAREA' ||
-        tagName === 'SELECT' || target.isContentEditable === true;
-  }
-
-  // An element absorbs the key only if it both overflows on the axis being
-  // scrolled and is configured to scroll on that axis. The cheap dimension
-  // test runs first because getComputedStyle forces a style recalc, and this
-  // runs on every keypress. Each axis is read from its own longhand: the
-  // 'overflow' shorthand serializes as two values when the axes differ, which
-  // is the common 'overflow-x: hidden; overflow-y: auto' pane.
-  function canScroll(node, horizontal) {
-    const overflows = horizontal ? node.scrollWidth > node.clientWidth
-                                 : node.scrollHeight > node.clientHeight;
-    if (!overflows) return false;
-    const style = window.getComputedStyle(node);
-    const overflow = horizontal ? style.overflowX : style.overflowY;
-    return overflow === 'auto' || overflow === 'scroll';
-  }
-
-  // Walks up from the event target so nested scrollers keep their behavior.
-  // <body> is included because pages that pin the root height make it the
-  // scroll container.
-  function hasScrollableAncestor(target, horizontal) {
-    let node = target;
-    while (node && node !== document.documentElement) {
-      if (canScroll(node, horizontal)) return true;
-      node = node.parentElement;
-    }
-    return false;
-  }
-
-  function rootCanScroll(horizontal) {
-    const scroller = document.scrollingElement || document.documentElement;
-    if (!scroller) return false;
-    // Tolerate a pixel of rounding so subpixel layouts do not look scrollable.
-    return horizontal ? scroller.scrollWidth > window.innerWidth + 1
-                      : scroller.scrollHeight > window.innerHeight + 1;
-  }
-
-  window.addEventListener('keydown', function(event) {
-    if (!SCROLL_KEYS.has(event.key)) return;
-    if (event.defaultPrevented) return;
-    // Alt and Meta turn arrows into browser history navigation, and Ctrl is
-    // reserved for shortcuts, so none of them are scroll intent.
-    if (event.altKey || event.metaKey || event.ctrlKey) return;
-
-    const target = event.target;
-    if (isTextEntryTarget(target)) return;
-
-    // Anything that can still absorb the scroll gets to keep it.
-    const horizontal = HORIZONTAL_KEYS.has(event.key);
-    if (rootCanScroll(horizontal)) return;
-    if (hasScrollableAncestor(target, horizontal)) return;
-
-    event.preventDefault();
-  }, {capture: true, passive: false});
-})();</script><script data-bard-client-injected="true">
-let realOriginalGetUserMedia = null;
-if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-  realOriginalGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-}
-
-(function() {
-  if (navigator.mediaDevices && navigator.mediaDevices.__proto__) {
-    try {
-      Object.defineProperty(navigator.mediaDevices.__proto__, 'getUserMedia', {
-        get: function() {
-          return undefined; // Or throw an error
-        },
-        configurable: false
-      });
-    } catch (error) {
-      console.error("Error defining prototype getter:", error);
-    }
-  }
-})();
-
-(function() {
-  const pendingMediaResolvers = {};
-  let nextMediaPromiseId = 0;
-
-  function requestMediaPermissions(constraints) {
-    const mediaPromiseId = nextMediaPromiseId++;
-    const promise = new Promise((resolve, reject) => {
-      pendingMediaResolvers[mediaPromiseId] = (granted) => {
-        delete pendingMediaResolvers[mediaPromiseId];
-        resolve(granted);
-      };
-    });
-
-    window.parent.postMessage({
-      type: 'requestMediaPermission',
-      constraints: constraints,
-      promiseId: mediaPromiseId,
-    }, '*');
-
-    return promise;
-  }
-
-  let originalGetUserMedia = realOriginalGetUserMedia;
-
-  function interceptGetUserMedia() {
-    if (navigator.mediaDevices) {
-      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
-        value: function(constraints) {
-          return requestMediaPermissions(constraints).then((granted) => {
-            if (granted) {
-              if (originalGetUserMedia) {
-                return originalGetUserMedia(constraints);
-              } else {
-                throw new Error("Original getUserMedia not available.");
-              }
-            } else {
-              throw new DOMException('Permission denied', 'NotAllowedError');
-            }
-          });
-        },
-        writable: false,
-        configurable: false
-      });
-    }
-  }
-
-  interceptGetUserMedia();
-
-  const observer = new MutationObserver(function(mutationsList, observer) {
-    for (const mutation of mutationsList) {
-      if (mutation.type === 'reconfigured' && mutation.name === 'getUserMedia' && mutation.object === navigator.mediaDevices) {
-        interceptGetUserMedia();
-      } else if (mutation.type === 'attributes' && mutation.attributeName === 'getUserMedia' && mutation.target === navigator.mediaDevices) {
-        interceptGetUserMedia();
-      } else if (mutation.type === 'childList' && mutation.addedNodes) {
-        mutation.addedNodes.forEach(node => {
-          if (node === navigator.mediaDevices) {
-            interceptGetUserMedia();
-          }
-        });
-      }
-    }
-  });
-
-  function interceptSpeechRecognition() {
-    if (!window.SpeechRecognition && !window.webkitSpeechRecognition) {
-      return;
-    }
-
-    const OriginalSpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-
-    const SpeechRecognitionWrapper = function(...args) {
-      const recognizer = new OriginalSpeechRecognition(...args);
-      const originalStart = recognizer.start.bind(recognizer);
-
-      recognizer.start = function() {
-        requestMediaPermissions({ audio: true }).then(granted => {
-          if (granted) {
-            originalStart();
-          } else {
-            const errorEvent = new SpeechRecognitionErrorEvent('error');
-            errorEvent.error = 'not-allowed'; // This is the standard error for permission denial.
-            recognizer.dispatchEvent(errorEvent);
-          }
-        });
-      };
-
-      return recognizer;
-    };
-
-    SpeechRecognitionWrapper.prototype = OriginalSpeechRecognition.prototype;
-    SpeechRecognitionWrapper.prototype.constructor = SpeechRecognitionWrapper;
-
-    if (window.SpeechRecognition) {
-      window.SpeechRecognition = SpeechRecognitionWrapper;
-    }
-    if (window.webkitSpeechRecognition) {
-      window.webkitSpeechRecognition = SpeechRecognitionWrapper;
-    }
-  }
-
-  interceptSpeechRecognition();
-
-  window.addEventListener('message', function(event) {
-    if (event.data) {
-      if (event.data.type === 'resolveMediaPermission') {
-        const { promiseId, granted } = event.data;
-        if (pendingMediaResolvers[promiseId]) {
-          pendingMediaResolvers[promiseId](granted);
-        }
-      }
-    }
-  });
-
-})();</script><script ws-interception-config="{&quot;parentOrigin&quot;:&quot;https://gemini.google.com&quot;,&quot;proxiedDomains&quot;:[]}" data-bard-client-injected="true">(function(){'use strict';var u=typeof Object.defineProperties=="function"?Object.defineProperty:function(b,d,e){if(b==Array.prototype||b==Object.prototype)return b;b[d]=e.value;return b};function v(b){b=["object"==typeof globalThis&&globalThis,b,"object"==typeof window&&window,"object"==typeof self&&self,"object"==typeof global&&global];for(var d=0;d<b.length;++d){var e=b[d];if(e&&e.Math==Math)return e}throw Error("Cannot find global object");}var w=v(this);
-function y(b,d){if(d)a:{var e=w;b=b.split(".");for(var h=0;h<b.length-1;h++){var k=b[h];if(!(k in e))break a;e=e[k]}b=b[b.length-1];h=e[b];d=d(h);d!=h&&d!=null&&u(e,b,{configurable:!0,writable:!0,value:d})}}function z(b){function d(h){return b.next(h)}function e(h){return b.throw(h)}return new Promise(function(h,k){function m(n){n.done?h(n.value):Promise.resolve(n.value).then(d,e).then(m,k)}m(b.next())})}y("globalThis",function(b){return b||w});/*
-
- Copyright The Closure Library Authors.
- SPDX-License-Identifier: Apache-2.0
-*/
-function A(b,d){function e(){}e.prototype=d.prototype;b.i=d.prototype;b.prototype=new e;b.prototype.constructor=b;b.h=function(h,k,m){for(var n=Array(arguments.length-2),p=2;p<arguments.length;p++)n[p-2]=arguments[p];return d.prototype[k].apply(h,n)}};function B(b,d,e="*"){function h(a){if(typeof a==="string")return F.encode(a).buffer;if(a instanceof ArrayBuffer)return a.slice(0);if(ArrayBuffer.isView(a))return a.buffer.slice(a.byteOffset,a.byteOffset+a.byteLength);throw Error("Invalid data type");}function k(a){a=h(a);var f={type:"send",data:new Uint8Array(a)},g;(g=r)==null||g.postMessage(f,[a])}function m(){if(!r)throw Error("Data port not captured yet.");r.onmessage=a=>{if(a.data.type==="message"){a=new MessageEvent("message",{data:G.decode(a.data.data)});
-let f;(f=c.onmessage)==null||f.call(c,a);c.dispatchEvent(a)}}}function n(){if(!t)throw Error("Control port not captured yet.");t.onmessage=a=>{switch(a.data.type){case "open":l=1;var f=new Event("open"),g;(g=c.onopen)==null||g.call(c,f);c.dispatchEvent(f);q.forEach(H=>{k(H)});q=[];break;case "close":g=a.data;l=3;g=new CloseEvent("close",{code:g.code,reason:g.reason,wasClean:g.wasClean});(f=c.onclose)==null||f.call(c,g);c.dispatchEvent(g);break;case "error":l=3;f=new Event("error");let x;(x=c.onerror)==
-null||x.call(c,f);c.dispatchEvent(f)}}}function p(a){return z(function*(){var f=new MessageChannel;t=f.port1;var g=new MessageChannel;r=g.port1;n();m();window.parent.postMessage({type:"websocket_open",portOrdering:["control","data"],url:b,protocols:a||[],connectionId:I},e,[f.port2,g.port2])}())}var c=Reflect.construct(EventTarget,[],new.target);c.CONNECTING=0;c.OPEN=1;c.CLOSING=2;c.CLOSED=3;c.url=b;c.binaryType="arraybuffer";c.protocol="";c.extensions="";var l=0,t=null,r=null,q=[],F=new TextEncoder,
-G=new TextDecoder;c.onopen=null;c.onmessage=null;c.onclose=null;c.onerror=null;Object.defineProperty(c,"readyState",{get:()=>l,enumerable:!0,configurable:!0});Object.defineProperty(c,"bufferedAmount",{get:()=>{var a=0;q.forEach(f=>{a+=typeof f==="string"?f.length:f.byteLength});return a},enumerable:!0,configurable:!0});var I=function(){var a;return((a=globalThis.crypto)==null?0:a.randomUUID)?globalThis.crypto.randomUUID():"xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,f=>{var g=Math.random()*
-16|0;return(f==="x"?g:g&3|8).toString(16)})}();c.send=a=>{if(l===1)a instanceof Blob?a.arrayBuffer().then(f=>{k(f)}):k(a);else if(l===0)if(typeof a==="string")q.push(a);else if(a instanceof ArrayBuffer||ArrayBuffer.isView(a))q.push(h(a));else throw Error("Sending Blob is not supported before the connection is open.");else console.debug("WebSocket send called in CLOSING or CLOSED state; ignored.")};c.close=(a=1E3,f="")=>{if(l!==2&&l!==3){l=2;a={type:"close",code:a,reason:f,wasClean:a===1E3};var g;
-(g=t)==null||g.postMessage(a)}};Promise.resolve().then(()=>p(d));return c}A(B,EventTarget);var C=document.currentScript,D=C==null?void 0:C.getAttribute("ws-interception-config");if(!D)throw Error("WebSocket Interceptor: Missing ws-interception-config attribute in the script tag.");var E=JSON.parse(D);if(!E.parentOrigin||typeof E.parentOrigin!=="string")throw Error("WebSocket Interceptor: Invalid parentOrigin in ws-interception-config");
-(function(b){var d=Object.getOwnPropertyDescriptor(window,"WebSocket");if(!d||d.writable||d.configurable)d=Object.assign(function(e,h){try{let k=(new URL(e)).hostname;if(b.proxiedDomains.some(m=>k===m||k.endsWith(`.${m}`)))return new B(e,h,b.parentOrigin)}catch(k){throw window.parent.postMessage({type:"websocket_blocked",url:e,reason:"blocked_invalid_url"},b.parentOrigin),new DOMException(`WebSocket connection to '${e}' is not allowed in Canvas.`,"SecurityError");}window.parent.postMessage({type:"websocket_blocked",
-url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMException(`WebSocket connection to '${e}' is not allowed in Canvas.`,"SecurityError");},{CONNECTING:0,OPEN:1,CLOSING:2,CLOSED:3}),Object.defineProperty(window,"WebSocket",{value:d,writable:!1,configurable:!1})})({proxiedDomains:E.proxiedDomains||[],parentOrigin:E.parentOrigin});}).call(this);
-</script><script data-bard-client-injected="true">((function(modelInformation) {
-  const originalFetch = window.fetch;
-  // TODO: b/421908508 - Move these out of the script and match all generative AI model calls.
-  let googleLlmBaseApiUrls = [
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.textModelName + ':streamGenerateContent',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.textModelName + ':generateContent',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageModelName + ':predict',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageModelName + ':predictLongRunning',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageEditModelName + ':generateContent',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageTransformModelName + ':generateContent',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.videoModelName + ':predict',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.videoModelName + ':predictLongRunning',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.ttsModelName + ':generateContent',
-  ];
-  modelInformation.deprecatedTextModelNames.forEach((modelName) => {
-    googleLlmBaseApiUrls.push(
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
-    );
-  });
-  modelInformation.deprecatedImageModelNames.forEach((modelName) => {
-    googleLlmBaseApiUrls.push(
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':predict',
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':predictLongRunning',
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
-    );
-  });
-  modelInformation.deprecatedGenerateImageModelNames.forEach((modelName) => {
-    googleLlmBaseApiUrls.push(
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
-    );
-  });
-  modelInformation.deprecatedImageTransformModelNames.forEach((modelName) => {
-    googleLlmBaseApiUrls.push(
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
-    );
-  });
-
-  const pendingFetchResolvers = {};
-  let nextPromiseId = 0;
-
-  function handleStringInput(input, optionsArgument) {
-    const actualUrl = input;
-    const fetchCallArgs = [actualUrl, optionsArgument];
-    const effectiveOptions = optionsArgument || {};
-    const bodyForApiKeyCheck = effectiveOptions.body;
-    const bodyForPostMessage = effectiveOptions.body;
-    return { actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage };
-  }
-
-  function handleRequestInput(input, optionsArgument) {
-    const actualUrl = input.url;
-    const fetchCallArgs = [input, optionsArgument];
-    const effectiveOptions = { method: input.method, headers: new Headers(input.headers) };
-    let bodyForApiKeyCheck;
-    let bodyForPostMessage;
-
-    if (optionsArgument) {
-      if (optionsArgument.method) effectiveOptions.method = optionsArgument.method;
-      if (optionsArgument.headers) effectiveOptions.headers = new Headers(optionsArgument.headers);
-      if ('body' in optionsArgument) {
-        bodyForApiKeyCheck = optionsArgument.body;
-        bodyForPostMessage = optionsArgument.body;
-      } else {
-        bodyForApiKeyCheck = undefined;
-        bodyForPostMessage = input.body;
-      }
-    } else {
-      bodyForApiKeyCheck = undefined;
-      bodyForPostMessage = input.body;
-    }
-    return { actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage };
-  }
-
-  window.fetch = function(input, optionsArgument) {
-    let actualUrl;
-    let fetchCallArgs;
-    let effectiveOptions = {};
-    let bodyForApiKeyCheck;
-    let bodyForPostMessage;
-
-    if (typeof input === 'string') {
-      ({actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage} = handleStringInput(input, optionsArgument));
-    } else if (input instanceof Request) {
-      ({actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage} = handleRequestInput(input, optionsArgument));
-    } else {
-      return originalFetch.apply(window, [input, optionsArgument]);
-    }
-
-    effectiveOptions.method = effectiveOptions.method || 'GET';
-    if (!effectiveOptions.headers) {
-      effectiveOptions.headers = new Headers();
-    }
-
-
-    if (typeof actualUrl === 'string' && googleLlmBaseApiUrls.some((url) => actualUrl.startsWith(url))) {
-      let apiKeyIsNull = true;
-
-      const regex = new RegExp("models/([^:]+)");
-      const modelNameMatch = actualUrl.match(regex);
-      const modelName = modelNameMatch ? modelNameMatch[1] : 'unspecified';
-
-
-      try {
-        const urlObject = new URL(actualUrl);  // Use URL object for robust parsing
-        const apiKeyParam = urlObject.searchParams.get('key');
-        if (apiKeyParam) {
-          apiKeyIsNull = false;
-        }
-      } catch (e) {
-        // Continue checks even if URL parsing fails
-      }
-
-      if (apiKeyIsNull && effectiveOptions.headers) {
-        const h = new Headers(effectiveOptions.headers);
-        const apiKeyHeaderValue = h.get('X-API-Key') || h.get('x-api-key');
-        if (apiKeyHeaderValue) {
-          apiKeyIsNull = false;
-          return originalFetch.apply(window, fetchCallArgs);
-        }
-      }
-
-      if (apiKeyIsNull && effectiveOptions.method && ['POST', 'PUT', 'PATCH'].includes(effectiveOptions.method.toUpperCase()) && typeof bodyForApiKeyCheck === 'string') {
-        try {
-          const bodyData = JSON.parse(bodyForApiKeyCheck);
-          if (bodyData && bodyData.apiKey) {
-            apiKeyIsNull = false;
-            return originalFetch.apply(window, fetchCallArgs);
-          }
-        } catch (e) {
-          // Ignore JSON parsing errors
-        }
-      }
-
-      if(apiKeyIsNull) {
-        const promiseId = nextPromiseId++;
-        const promise = new Promise((resolve) => {
-          pendingFetchResolvers[promiseId] = (resolvedResponse) => {
-            delete pendingFetchResolvers[promiseId];
-            resolve(resolvedResponse);
-          };
-        });
-
-        let serializedBodyForPostMessage;
-        if (typeof bodyForPostMessage === 'string' || bodyForPostMessage == null) {
-            serializedBodyForPostMessage = bodyForPostMessage;
-        } else if (bodyForPostMessage instanceof ReadableStream) {
-            serializedBodyForPostMessage = null;
-        } else {
-            try {
-                serializedBodyForPostMessage = JSON.stringify(bodyForPostMessage);
-            } catch (e) {
-                serializedBodyForPostMessage = null;
-            }
-        }
-
-        const messageOptions = {
-            method: effectiveOptions.method,
-            headers: Object.fromEntries(new Headers(effectiveOptions.headers).entries()),
-            body: serializedBodyForPostMessage
-        };
-
-        window.parent.postMessage({
-          type: 'requestFetch',
-          url: actualUrl,
-          modelName: modelName,
-          options: messageOptions,
-          promiseId: promiseId,
-        }, '*');
-
-        return promise;
-      }
-      return originalFetch.apply(window, fetchCallArgs);
-    }
-    return originalFetch.apply(window, fetchCallArgs);
-  };
-
-  window.addEventListener('message', function(event) {
-    if (event.data && event.data.type === 'resolveFetch') {
-      const { promiseId, response } = event.data;
-      if (pendingFetchResolvers[promiseId]) {
-        try {
-          const reconstructedResponse = new Response(response.body, {
-            status: response.status,
-            statusText: response.statusText,
-            headers: new Headers(response.headers),
-          });
-          pendingFetchResolvers[promiseId](reconstructedResponse);
-        } catch (error) {
-          pendingFetchResolvers[promiseId](new Response(null, { status: 500, statusText: "Interceptor Response Reconstruction Error" }));
-        }
-      }
-    }
-  });
-
-}))({"textModelName":"gemini-3.5-flash-lite","imageModelName":"imagen-4.0-generate-001","imageEditModelName":"gemini-3.1-flash-image","imageTransformModelName":"gemini-3-pro-image","videoModelName":"veo-2.0-generate-001","ttsModelName":"gemini-2.5-flash-preview-tts","deprecatedTextModelNames":["gemini-2.0-flash","gemini-2.5-flash","gemini-2.5-flash-preview-04-17","gemini-2.5-flash-preview-05-20","gemini-2.5-flash-preview-09-2025","gemini-3-flash-preview","gemini-3.8-flash"],"deprecatedImageModelNames":["imagen-3.0-generate-001","imagen-3.0-generate-002"],"deprecatedGenerateImageModelNames":["gemini-2.5-flash-image-preview","gemini-2.5-flash-image","gemini-3.1-flash-image-preview"],"deprecatedImageTransformModelNames":["gemini-3-pro-image-preview-11-2025"]})</script><script data-bard-client-injected="true">(function() {
-  const OVERLAY_SELECTOR =
-    'dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="combobox"]';
-
-  function isVisibleOverlay(element) {
-    if (element.closest('[hidden], [aria-hidden="true"], [inert]')) {
-      return false;
-    }
-    if (window.getComputedStyle(element).visibility === 'hidden') {
-      return false;
-    }
-    for (let cur = element; cur; cur = cur.parentElement) {
-      if (window.getComputedStyle(cur).display === 'none') {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  function hasOpenOverlay() {
-    const candidates = document.querySelectorAll(OVERLAY_SELECTOR);
-    for (let i = 0; i < candidates.length; i++) {
-      if (isVisibleOverlay(candidates[i])) {
-        return true;
-      }
-    }
-    try {
-      if (document.querySelector('[popover]:popover-open')) {
-        return true;
-      }
-    } catch (e) {
-      // Ignore engines that do not support :popover-open.
-    }
-    return false;
-  }
-
-  function isNonEmptySearchInput(target) {
-    return (
-      Boolean(target) &&
-      target.tagName === 'INPUT' &&
-      typeof target.type === 'string' &&
-      target.type.toLowerCase() === 'search' &&
-      typeof target.value === 'string' &&
-      target.value.length > 0
-    );
-  }
-
-  function shouldIgnoreEscape(event) {
-    return (
-      event.key !== 'Escape' ||
-      event.altKey ||
-      event.ctrlKey ||
-      event.metaKey ||
-      event.shiftKey ||
-      event.isComposing ||
-      event.repeat ||
-      event.keyCode === 229 ||
-      isNonEmptySearchInput(event.target)
-    );
-  }
-
-  let shouldIgnoreCaptureState = false;
-
-  window.addEventListener(
-    'keydown',
-    function(event) {
-      if (event.key === 'Escape') {
-        shouldIgnoreCaptureState =
-          hasOpenOverlay() || isNonEmptySearchInput(event.target);
-      }
-    },
-    {capture: true},
-  );
-
-  window.addEventListener('keydown', function(event) {
-    if (
-      shouldIgnoreEscape(event) ||
-      event.defaultPrevented ||
-      shouldIgnoreCaptureState
-    ) {
-      return;
-    }
-    const wasBlockedOnCapture = shouldIgnoreCaptureState;
-    queueMicrotask(function() {
-      if (event.defaultPrevented || wasBlockedOnCapture) {
-        return;
-      }
-      if (window.parent && window.parent !== window) {
-        window.parent.postMessage({'type': 'escapeKey'}, '*');
-      }
-    });
-  });
-})();</script><script data-bard-client-injected="true">(function() {
-  function normalizeSlug(str) {
-    try {
-      return str
-        .trim()
-        .toLowerCase()
-        .replace(/[^p{L}p{N}s_-]/gu, '')
-        .replace(/s+/g, '-');
-    } catch (e) {
-      return str
-        .trim()
-        .toLowerCase()
-        .replace(/[^a-z0-9s_-]/g, '')
-        .replace(/s+/g, '-');
-    }
-  }
-
-  function findTargetElement(hash) {
-    if (!hash || hash === '#') {
-      return null;
-    }
-    const rawId = hash.startsWith('#') ? hash.slice(1) : hash;
-    let decodedId = rawId;
-    try {
-      decodedId = decodeURIComponent(rawId);
-    } catch (e) {
-      // Ignore URI malformed errors.
-    }
-
-    // 1. Direct ID match (raw and decoded).
-    let target = document.getElementById(rawId) || document.getElementById(decodedId);
-    if (target) {
-      return target;
-    }
-
-    // 2. Name attribute match (<a name="...">).
-    try {
-      if (typeof CSS !== 'undefined' && CSS.escape) {
-        target =
-          document.querySelector('[name="' + CSS.escape(rawId) + '"]') ||
-          document.querySelector('[name="' + CSS.escape(decodedId) + '"]');
-      } else {
-        const namedElements = document.getElementsByName(rawId);
-        if (namedElements && namedElements.length > 0) {
-          return namedElements[0];
-        }
-      }
-    } catch (e) {
-      // Ignore querySelector syntax errors.
-    }
-    if (target) {
-      return target;
-    }
-
-    // 3. Match heading text by slug (for Markdown TOCs where headings lack explicit IDs).
-    const targetSlug = normalizeSlug(decodedId);
-    if (targetSlug) {
-      for (const heading of document.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
-        if (normalizeSlug(heading.textContent || '') === targetSlug) {
-          return heading;
-        }
-      }
-    }
-
-    return null;
-  }
-
-  document.addEventListener('click', function(event) {
-    const target = event.target;
-    const anchor = target && typeof target.closest === 'function' ? target.closest('a') : null;
-    if (!anchor) {
-      return;
-    }
-
-    const href = anchor.getAttribute('href');
-    if (
-      !href ||
-      href.trim().toLowerCase().startsWith('javascript:') ||
-      anchor.hasAttribute('download')
-    ) {
-      return;
-    }
-
-    // Check if the link is an in-page hash / anchor link.
-    if (href.startsWith('#')) {
-      event.preventDefault();
-      const targetElement = findTargetElement(href);
-      if (targetElement) {
-        targetElement.scrollIntoView({behavior: 'smooth', block: 'start'});
-      }
-      return;
-    }
-
-    // Check if the URL has the same origin/pathname but with a hash.
-    try {
-      const url = new URL(anchor.href, window.location.href);
-      if (
-        url.hash &&
-        url.origin === window.location.origin &&
-        url.pathname === window.location.pathname
-      ) {
-        event.preventDefault();
-        const targetElement = findTargetElement(url.hash);
-        if (targetElement) {
-          targetElement.scrollIntoView({behavior: 'smooth', block: 'start'});
-        }
-        return;
-      }
-    } catch (e) {
-      // Fall through if URL parsing fails.
-    }
-
-    // For all external or full navigation links, prevent iframe-level navigation
-    // (which breaks in AGSA WebView or sandboxed iframes) and ensure they open
-    // safely in a new tab/window.
-    if (anchor.target !== '_blank') {
-      event.preventDefault();
-      window.open(anchor.href, '_blank', 'noopener,noreferrer');
-    }
-  }, {capture: true});
-})();</script><script data-bard-client-injected="true">(function(){'use strict';function a(){window.parent.postMessage({type:"interaction"},"*")}window.addEventListener("click",a,{capture:!0,passive:!0});window.addEventListener("touchstart",a,{capture:!0,passive:!0});window.addEventListener("keydown",a,{capture:!0,passive:!0});}).call(this);
-</script><script data-bard-client-injected="true">(function() {
-  const originalConsoleLog = console.log;
-  const originalConsoleError = console.error;
-
-    /**
-   * Normalizes an error event or a promise rejection reason into a structured error object.
-   * @param {*} errorEventOrReason The error object or reason.
-   * @return {object} Structured error data { message, name, stack }.
-   */
-  function getErrorObject(errorEventOrReason) {
-    if (errorEventOrReason instanceof Error) {
-      return {
-        message: errorEventOrReason.message,
-        name: errorEventOrReason.name,
-        stack: errorEventOrReason.stack,
-      };
-    }
-    // Fallback for non-Error objects.
-    try {
-      return {
-        message: JSON.stringify(errorEventOrReason),
-        name: 'UnknownErrorType',
-        stack: null,
-      };
-    } catch (e) {
-      return {
-        message: String(errorEventOrReason),
-        name: 'UnknownErrorTypeNonStringifiable',
-        stack: null,
-      };
-    }
-  }
-
-  /**
-   * Converts an array of arguments (from log/error) into a single string.
-   * Handles Error objects specially to include their message and stack.
-   * @param {Array<*>} args - Arguments passed to console methods.
-   * @return {string} A string representation of the arguments.
-   */
-  function stringifyArgs(args) {
-    return args
-      .map((arg) => {
-        if (arg instanceof Error) {
-          const {message, stack} = arg;
-          return `Error: ${message}${stack ? ('\nStack: ' + stack) : ''}`;
-        }
-        if (typeof arg === 'object' && arg !== null) {
-          try {
-            return JSON.stringify(arg);
-          } catch (error) {
-            return '[Circular Object]';
-          }
-        } else {
-          return String(arg);
-        }
-      })
-      .join(' ');
-  }
-
-  console.log = function(...args) {
-    const logString = stringifyArgs(args);
-    window.parent.postMessage({ type: 'log', message: logString }, '*');
-    originalConsoleLog.apply(console, args);
-  };
-
-  console.error = function(...args) {
-    let errorData;
-    if (args.length > 0 && args[0] instanceof Error) {
-      const err = args[0];
-      // If the first arg is an Error, capture its details.
-      errorData = {
-        type: 'error',
-        source: 'CONSOLE_ERROR',
-        ...getErrorObject(err),
-        rawArgsString: stringifyArgs(args.slice(1)),
-        timestamp: new Date().toISOString(),
-      };
-    } else {
-      // If not an Error object, treat all args as a general error message.
-      errorData = {
-        type: 'error',
-        source: 'CONSOLE_ERROR',
-        message: stringifyArgs(args),
-        name: 'ConsoleLoggedError',
-        stack: null,
-        timestamp: new Date().toISOString(),
-      };
-    }
-    window.parent.postMessage(errorData, '*');
-    originalConsoleError.apply(console, args);
-  };
-
-  // Listen for global unhandled synchronous errors.
-  window.addEventListener('error', function(event) {
-    const errorDetails = event.error ? getErrorObject(event.error) : {
-      message: event.message,
-      name: 'GlobalError',
-      stack: null,
-      filename: event.filename,
-      lineno: event.lineno,
-      colno: event.colno,
-    };
-
-    window.parent.postMessage({
-      type: 'error',
-      source: 'global',
-      ...errorDetails,
-      message: errorDetails.message || event.message,
-      timestamp: new Date().toISOString(),
-    }, '*');
-  });
-
-  // Listen for unhandled promise rejections (asynchronous errors).
-  window.addEventListener('unhandledrejection', function(event) {
-    const errorDetails = getErrorObject(event.reason);
-
-    window.parent.postMessage({
-      type: 'error',
-      source: 'unhandledrejection',
-      ...errorDetails,
-      message: errorDetails.message || 'Unhandled Promise Rejection',
-      timestamp: new Date().toISOString(),
-    }, '*');
-  });
-
-})();</script>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>결혼합니다</title>
-  <link rel="preload" as="image" href="images/hero.jpg" fetchpriority="high">
-  <meta property="og:type" content="website">
-  <meta property="og:title" content="김진현 김윤지 결혼합니다.">
-  <meta property="og:description" content="2027년 4월 25일 일요일 오후 12시 30분">
-  <meta property="og:url" content="https://younjinhyeon.github.io/younjinhyeon/">
-  <meta property="og:image" content="https://younjinhyeon.github.io/younjinhyeon/og-image.jpg">
-  <meta property="og:image:width" content="1200">
-  <meta property="og:image:height" content="630">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
-  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@300;400;500;600;700&amp;display=swap" rel="stylesheet">
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" crossorigin="anonymous"></script>
+  <link rel="preload" as="image" href="images/hero.jpg" fetchpriority="high" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="김진현 김윤지 결혼합니다." />
+  <meta property="og:description" content="2027년 4월 25일 일요일 오후 12시 30분" />
+  <meta property="og:url" content="https://younjinhyeon.github.io/younjinhyeon/" />
+  <meta property="og:image" content="https://younjinhyeon.github.io/younjinhyeon/og-image.jpg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <style>
     :root {
       --bg: #ffffff;
@@ -2398,7 +1635,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
 </head>
 <body>
   <!-- Sticky Header -->
-  <header id="stickyHeader" class="sticky-header visible">
+  <header id="stickyHeader" class="sticky-header">
     <button id="menuOpenBtn" class="icon-btn" aria-label="메뉴 열기">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
         <line x1="4" y1="7" x2="20" y2="7"></line>
@@ -2417,13 +1654,13 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
     <main class="invitation-frame">
       <!-- 1. Hero -->
       <section id="sec-main" class="hero-section">
-        <div class="hero-media reveal-up" style="">
-          <img id="heroPhotoImg" src="images/hero.jpg" fetchpriority="high" decoding="sync" alt="신랑 신부 웨딩 사진">
+        <div class="hero-media reveal-up">
+          <img id="heroPhotoImg" src="images/hero.jpg" fetchpriority="high" decoding="sync" alt="신랑 신부 웨딩 사진" />
           <div class="hero-gradient"></div>
 
 
         </div>
-        <div class="hero-meta reveal-up" style="">
+        <div class="hero-meta reveal-up">
           <div class="hero-meta-box">
             <div id="heroCoupleText" class="hero-couple"><span>김진현</span><span>김윤지</span></div>
             <div id="heroDateTimeText" class="hero-datetime">2027년 4월 25일 일요일 오후 12시 30분</div>
@@ -2433,45 +1670,28 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
       </section>
 
       <!-- 2. Greeting & Family -->
-      <section id="sec-greeting" class="section" style="">
+      <section id="sec-greeting" class="section">
         <div class="section-eyebrow">Invitation</div>
         <h2 id="greetingTitle" class="section-title">초대합니다.</h2>
-        <p id="greetingBody" class="greeting-text">우연처럼 시작된 만남이
-서로의 평생을 약속하는 인연이 되었습니다.
-
-새로운 출발을 약속하는 자리에
-소중한 분들을 모시고자 합니다.
-
-귀한 걸음으로 함께해 주시면 감사하겠습니다.</p>
-        <div id="familyBlock" class="family-block">
-        <div class="family-row">
-          <span class="family-parents">김종일 · 박단희</span>
-          <span class="family-relation">의 아들</span>
-          <span class="family-child groom-color">김진현</span>
-        </div>
-        <div class="family-row">
-          <span class="family-parents">김형우 · 이세연</span>
-          <span class="family-relation">의 딸</span>
-          <span class="family-child bride-color">김윤지</span>
-        </div>
-      </div>
+        <p id="greetingBody" class="greeting-text"></p>
+        <div id="familyBlock" class="family-block"></div>
         <button id="contactModalBtn" class="outline-btn">혼주에게 연락하기</button>
       </section>
 
       <!-- 3. Calendar & Countdown -->
-      <section id="sec-calendar" class="section tinted" style="">
+      <section id="sec-calendar" class="section tinted">
         <div class="section-eyebrow">Wedding Day</div>
         <h2 class="section-title">예식 안내</h2>
         <div id="calHeadingDate" class="cal-heading-date">2027년 4월 25일</div>
         <div id="calHeadingSub" class="cal-heading-sub">일요일 오후 12시 30분</div>
         <div class="calendar-card">
-          <div id="calendarGrid" class="cal-grid"><div class="cal-dow sun">일</div><div class="cal-dow ">월</div><div class="cal-dow ">화</div><div class="cal-dow ">수</div><div class="cal-dow ">목</div><div class="cal-dow ">금</div><div class="cal-dow ">토</div><div class="cal-cell"></div><div class="cal-cell"></div><div class="cal-cell"></div><div class="cal-cell"></div><div class="cal-cell  "><span>1</span></div><div class="cal-cell  "><span>2</span></div><div class="cal-cell  "><span>3</span></div><div class="cal-cell sun "><span>4</span></div><div class="cal-cell  "><span>5</span></div><div class="cal-cell  "><span>6</span></div><div class="cal-cell  "><span>7</span></div><div class="cal-cell  "><span>8</span></div><div class="cal-cell  "><span>9</span></div><div class="cal-cell  "><span>10</span></div><div class="cal-cell sun "><span>11</span></div><div class="cal-cell  "><span>12</span></div><div class="cal-cell  "><span>13</span></div><div class="cal-cell  "><span>14</span></div><div class="cal-cell  "><span>15</span></div><div class="cal-cell  "><span>16</span></div><div class="cal-cell  "><span>17</span></div><div class="cal-cell sun "><span>18</span></div><div class="cal-cell  "><span>19</span></div><div class="cal-cell  "><span>20</span></div><div class="cal-cell  "><span>21</span></div><div class="cal-cell  "><span>22</span></div><div class="cal-cell  "><span>23</span></div><div class="cal-cell  "><span>24</span></div><div class="cal-cell sun selected"><span>25</span></div><div class="cal-cell  "><span>26</span></div><div class="cal-cell  "><span>27</span></div><div class="cal-cell  "><span>28</span></div><div class="cal-cell  "><span>29</span></div><div class="cal-cell  "><span>30</span></div></div>
+          <div id="calendarGrid" class="cal-grid"></div>
         </div>
 
       </section>
 
       <!-- 4. Location -->
-      <section id="sec-location" class="section" style="">
+      <section id="sec-location" class="section">
         <div class="section-eyebrow">Location</div>
         <h2 class="section-title">오시는 길</h2>
         <div id="venueNameText" class="venue-name">퀸벨호텔<div style="font-size:0.9rem;font-weight:500;margin-top:2px;">3층 프라임홀</div></div>
@@ -2492,35 +1712,18 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
         </div>
 
         <div class="nav-grid">
-          <a id="navTmap" class="nav-btn" href="tmap://route?goalname=%ED%80%B8%EB%B2%A8%ED%98%B8%ED%85%94&amp;goalx=128.662109&amp;goaly=35.88241" target="_blank" rel="noopener noreferrer">
+          <a id="navTmap" class="nav-btn" href="tmap://route?goalname=%ED%80%B8%EB%B2%A8%ED%98%B8%ED%85%94&goalx=128.662109&goaly=35.882410">
             <span class="nav-dot tmap"></span>티맵
           </a>
-          <a id="navKakao" class="nav-btn" href="https://map.kakao.com/link/map/%ED%80%B8%EB%B2%A8%ED%98%B8%ED%85%94,35.88241,128.662109" target="_blank" rel="noopener">
+          <a id="navKakao" class="nav-btn" href="https://map.kakao.com/link/map/%ED%80%B8%EB%B2%A8%ED%98%B8%ED%85%94,35.882410,128.662109" target="_blank" rel="noopener">
             <span class="nav-dot kakao"></span>카카오맵
           </a>
-          <a id="navNaver" class="nav-btn" href="https://map.naver.com/p/search/%ED%80%B8%EB%B2%A8%ED%98%B8%ED%85%94%20%EB%8C%80%EA%B5%AC%EA%B4%91%EC%97%AD%EC%8B%9C%20%EB%8F%99%EA%B5%AC%20%EB%8F%99%EC%B4%8C%EB%A1%9C%20200" target="_blank" rel="noopener">
+          <a id="navNaver" class="nav-btn" href="https://map.naver.com/p/search/%EB%8C%80%EA%B5%AC%20%ED%80%B8%EB%B2%A8%ED%98%B8%ED%85%94" target="_blank" rel="noopener">
             <span class="nav-dot naver"></span>네이버지도
           </a>
         </div>
 
-        <div id="transportList" class="transport-list">
-        <div>
-          <div class="transport-item-title">주차</div>
-          <div class="transport-item-desc"><div class="parking-grid"><div class="parking-label">제1주차장:</div><div class="parking-val"><div class="parking-val-line">동구 동촌로 200, 퀸벨호텔</div></div><div class="parking-label">제2주차장:</div><div class="parking-val"><div class="parking-val-line">동구 방촌동 822-2, 주차 후 셔틀버스 탑승</div><div class="parking-val-line">5분 간격으로 셔틀버스 운행</div></div></div></div>
-        </div>
-        <div>
-          <div class="transport-item-title">지하철</div>
-          <div class="transport-item-desc">1호선 해안역 하차 후 3번 출구
-대경선 동대구역 하차 후 대중교통 이용</div>
-        </div>
-        <div>
-          <div class="transport-item-title">버스</div>
-          <div class="transport-item-desc">618, 719, 805, 818, 836, 동구1, 동구3
-퀸벨호텔 앞 또는 퀸벨호텔 건너 정류장 하차</div>
-        </div>
-        <div><div class="transport-item-title">기차</div><div class="transport-item-desc">동대구역 하차 후 대중교통 이용</div></div>
-        <div style="font-size:0.76rem;color:var(--text-muted);padding-top:4px;">주차장 혼잡이 예상되오니 대중교통 이용을 권장 드립니다.</div>
-      </div>
+        <div id="transportList" class="transport-list"></div>
       </section>
 
       <!-- 5. Account -->
@@ -2535,62 +1738,14 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
               <span>신랑측</span>
               <span class="accordion-chevron">⌄</span>
             </button>
-            <div id="accGroomBody" class="accordion-body">
-        <div class="account-row">
-          <div class="account-info">
-            <div class="account-holder">신랑 · 김진현</div>
-            <div class="account-detail">은행명 계좌번호를 입력해 주세요</div>
-          </div>
-          <button class="copy-pill" data-copy-account="은행명 계좌번호를 입력해 주세요">복사</button>
-        </div>
-      
-        <div class="account-row">
-          <div class="account-info">
-            <div class="account-holder">신랑 혼주 · 김종일</div>
-            <div class="account-detail">은행명 계좌번호를 입력해 주세요</div>
-          </div>
-          <button class="copy-pill" data-copy-account="은행명 계좌번호를 입력해 주세요">복사</button>
-        </div>
-      
-        <div class="account-row">
-          <div class="account-info">
-            <div class="account-holder">신랑 혼주 · 박단희</div>
-            <div class="account-detail">은행명 계좌번호를 입력해 주세요</div>
-          </div>
-          <button class="copy-pill" data-copy-account="은행명 계좌번호를 입력해 주세요">복사</button>
-        </div>
-      </div>
+            <div id="accGroomBody" class="accordion-body"></div>
           </div>
           <div id="accBride" class="accordion-item">
             <button class="accordion-trigger bride" data-acc="accBride">
               <span>신부측</span>
               <span class="accordion-chevron">⌄</span>
             </button>
-            <div id="accBrideBody" class="accordion-body">
-        <div class="account-row">
-          <div class="account-info">
-            <div class="account-holder">신부 · 김윤지</div>
-            <div class="account-detail">은행명 계좌번호를 입력해 주세요</div>
-          </div>
-          <button class="copy-pill" data-copy-account="은행명 계좌번호를 입력해 주세요">복사</button>
-        </div>
-      
-        <div class="account-row">
-          <div class="account-info">
-            <div class="account-holder">신부 혼주 · 김형우</div>
-            <div class="account-detail">은행명 계좌번호를 입력해 주세요</div>
-          </div>
-          <button class="copy-pill" data-copy-account="은행명 계좌번호를 입력해 주세요">복사</button>
-        </div>
-      
-        <div class="account-row">
-          <div class="account-info">
-            <div class="account-holder">신부 혼주 · 이세연</div>
-            <div class="account-detail">은행명 계좌번호를 입력해 주세요</div>
-          </div>
-          <button class="copy-pill" data-copy-account="은행명 계좌번호를 입력해 주세요">복사</button>
-        </div>
-      </div>
+            <div id="accBrideBody" class="accordion-body"></div>
           </div>
         </div>
       </section>
@@ -2600,7 +1755,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
         <div class="section-eyebrow">Gallery</div>
         <h2 class="section-title">우리의 순간</h2>
         <div id="galleryGrid" class="gallery-grid"></div>
-        <button id="galleryMoreBtn" class="gallery-more-btn" style="display: none;">더 보기 ⌄</button>
+        <button id="galleryMoreBtn" class="gallery-more-btn">더 보기 ⌄</button>
       </section>
 
       <!-- 8. Guest Snap -->
@@ -2636,7 +1791,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
 
   <!-- Floating Stack -->
   <div class="fab-stack">
-    <button id="fabEditBtn" class="fab-edit-pill hidden" aria-label="청첩장 직접 편집">
+    <button id="fabEditBtn" class="fab-edit-pill" aria-label="청첩장 직접 편집">
       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <path d="M12 20h9"></path>
         <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
@@ -2652,7 +1807,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
         <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
       </svg>
     </button>
-    <button id="fabTopBtn" class="fab-circle top-btn visible" aria-label="맨 위로 이동">
+    <button id="fabTopBtn" class="fab-circle top-btn" aria-label="맨 위로 이동">
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <polyline points="18 15 12 9 6 15"></polyline>
       </svg>
@@ -2684,15 +1839,9 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
       <button class="modal-close" data-close="rsvpPopupModal" aria-label="닫기">✕</button>
       <div class="section-eyebrow" style="margin-bottom:4px;">RSVP Notice</div>
       <h3 class="modal-title">참석 여부 전달</h3>
-      <p class="modal-text">귀한 걸음으로 축복해 주실 분들을 위해<br>식사와 자리를 정성껏 준비하려 합니다.<br>참석 여부를 회신해 주시면 감사하겠습니다.</p>
-      <hr class="dashed-divider">
-      <div id="rsvpPopupSummary" style="font-size:0.84rem;color:var(--text);margin-bottom:16px;line-height:1.7;">
-        <span style="color:var(--groom);font-weight:700;">신랑 김진현</span>
-        <span style="margin:0 8px;"></span>
-        <span style="color:var(--bride);font-weight:700;">신부 김윤지</span><br>
-        2027년 4월 25일 일요일 오후 12시 30분<br>
-        퀸벨호텔 3층 프라임홀
-      </div>
+      <p class="modal-text">귀한 걸음으로 축복해 주실 분들을 위해<br />식사와 자리를 정성껏 준비하려 합니다.<br />참석 여부를 회신해 주시면 감사하겠습니다.</p>
+      <hr class="dashed-divider" />
+      <div id="rsvpPopupSummary" style="font-size:0.84rem;color:var(--text);margin-bottom:16px;line-height:1.7;"></div>
       <button id="rsvpPopupGoBtn" class="cta-btn">참석 여부 전달하기</button>
       <div class="modal-footer-row">
         <button id="rsvpHideTodayBtn" class="modal-text-btn">오늘 하루 보지 않기</button>
@@ -2706,46 +1855,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
     <div class="modal-card">
       <button class="modal-close" data-close="contactModal" aria-label="닫기">✕</button>
       <h3 class="modal-title">연락하기</h3>
-      <div id="contactModalBody">
-        <div class="contact-group-label groom">신랑측</div>
-        
-        <div class="contact-row">
-          <div><strong>혼주</strong> <span style="margin-left:4px;">김종일</span></div>
-          <div class="contact-btns">
-            <button type="button" class="contact-action" onclick="launchPhoneScheme('tel', '01000000002')">전화</button>
-            <button type="button" class="contact-action" onclick="launchPhoneScheme('sms', '01000000002')">문자</button>
-          </div>
-        </div>
-      
-        
-        <div class="contact-row">
-          <div><strong>혼주</strong> <span style="margin-left:4px;">박단희</span></div>
-          <div class="contact-btns">
-            <button type="button" class="contact-action" onclick="launchPhoneScheme('tel', '01000000003')">전화</button>
-            <button type="button" class="contact-action" onclick="launchPhoneScheme('sms', '01000000003')">문자</button>
-          </div>
-        </div>
-      
-        <div class="contact-group-label bride">신부측</div>
-        
-        <div class="contact-row">
-          <div><strong>혼주</strong> <span style="margin-left:4px;">김형우</span></div>
-          <div class="contact-btns">
-            <button type="button" class="contact-action" onclick="launchPhoneScheme('tel', '01000000012')">전화</button>
-            <button type="button" class="contact-action" onclick="launchPhoneScheme('sms', '01000000012')">문자</button>
-          </div>
-        </div>
-      
-        
-        <div class="contact-row">
-          <div><strong>혼주</strong> <span style="margin-left:4px;">이세연</span></div>
-          <div class="contact-btns">
-            <button type="button" class="contact-action" onclick="launchPhoneScheme('tel', '01000000013')">전화</button>
-            <button type="button" class="contact-action" onclick="launchPhoneScheme('sms', '01000000013')">문자</button>
-          </div>
-        </div>
-      
-      </div>
+      <div id="contactModalBody"></div>
     </div>
   </div>
 
@@ -2765,7 +1875,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
         </div>
         <div class="form-field">
           <label class="form-label">성함</label>
-          <input id="rsvpGuestName" class="form-input" type="text" placeholder="홍길동">
+          <input id="rsvpGuestName" class="form-input" type="text" placeholder="홍길동" />
         </div>
         <div class="form-field">
           <label class="form-label">참석 여부</label>
@@ -2796,7 +1906,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
         </div>
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin:14px 0 16px;text-align:left;font-family:var(--font-sans);font-size:0.78rem;color:var(--text);">
           <label style="display:inline-flex;align-items:center;gap:7px;cursor:pointer;line-height:1.3;">
-            <input id="rsvpPrivacyCheck" type="checkbox" style="width:15px;height:15px;accent-color:#1f1f1f;cursor:pointer;">
+            <input id="rsvpPrivacyCheck" type="checkbox" style="width:15px;height:15px;accent-color:#1f1f1f;cursor:pointer;" />
             <span>(필수) 개인정보 수집 및 활용 동의</span>
           </label>
           <button id="openPrivacyModalBtn" type="button" style="background:none;border:none;padding:2px 0;color:var(--text-sub);font-family:var(--font-sans);font-size:0.74rem;text-decoration:underline;cursor:pointer;white-space:nowrap;">[자세히 보기]</button>
@@ -2841,7 +1951,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
 
       <div class="form-field">
         <label class="form-label">보내시는 분 성함 (선택)</label>
-        <input id="snapUploaderName" class="form-input" type="text" placeholder="예: 홍길동">
+        <input id="snapUploaderName" class="form-input" type="text" placeholder="예: 홍길동" />
       </div>
 
       <div class="form-field">
@@ -2850,7 +1960,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
           <span>사진 · 영상 선택하기</span>
           <span style="font-size:0.7rem;color:var(--text-muted);">여러 장 동시 선택 가능 · 파일당 25MB 권장</span>
         </label>
-        <input id="snapFileInput" type="file" accept="image/*,video/*" multiple="" style="display:none;">
+        <input id="snapFileInput" type="file" accept="image/*,video/*" multiple style="display:none;" />
       </div>
 
       <div id="snapSelectedList" style="text-align:left;max-height:120px;overflow-y:auto;margin-bottom:12px;font-family:var(--font-sans);font-size:0.76rem;color:var(--text-sub);display:flex;flex-direction:column;gap:4px;"></div>
@@ -2866,7 +1976,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
     <div class="modal-card">
       <button class="modal-close" data-close="qrModal" aria-label="닫기">✕</button>
       <h3 class="modal-title">모바일 청첩장 QR 코드</h3>
-      <p class="modal-text" style="margin-bottom:8px;">인쇄용 청첩장이나 안내 배너에<br>아래 QR 코드를 넣어 활용하세요.</p>
+      <p class="modal-text" style="margin-bottom:8px;">인쇄용 청첩장이나 안내 배너에<br />아래 QR 코드를 넣어 활용하세요.</p>
       <div id="qrPreviewContainer" class="qr-preview-box"></div>
       <div id="qrUrlLabel" style="font-family:var(--font-sans);font-size:0.72rem;color:var(--text-muted);word-break:break-all;margin-bottom:12px;"></div>
       <button id="downloadQrBtn" class="cta-btn" style="max-width:none;">QR 이미지 저장</button>
@@ -2914,46 +2024,46 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
       <button id="editorCloseBtn" class="icon-btn" aria-label="편집 닫기">✕</button>
     </div>
     <div class="editor-tabs">
-      <button class="editor-tab" data-etab="basic">기본·인사</button>
+      <button class="editor-tab active" data-etab="basic">기본·인사</button>
       <button class="editor-tab" data-etab="google">구글폼·QR</button>
       <button class="editor-tab" data-etab="account">계좌·교통</button>
-      <button class="editor-tab active" data-etab="media">사진·설정</button>
+      <button class="editor-tab" data-etab="media">사진·설정</button>
     </div>
     <div class="editor-body">
       <!-- Tab 1: Basic -->
-      <div id="epane-basic" class="editor-pane">
+      <div id="epane-basic" class="editor-pane active">
         <div class="editor-tip">수정 내용은 오른쪽 화면에 <strong>즉시 반영</strong>됩니다. 완료 후 아래 <strong>[HTML 파일 다운로드]</strong>를 눌러 호스팅에 올리시면 됩니다.</div>
         <div class="editor-row-2">
           <div class="form-field">
             <label class="form-label">신랑 성함</label>
-            <input id="edGroomName" class="form-input" type="text">
+            <input id="edGroomName" class="form-input" type="text" />
           </div>
           <div class="form-field">
             <label class="form-label">신부 성함</label>
-            <input id="edBrideName" class="form-input" type="text">
+            <input id="edBrideName" class="form-input" type="text" />
           </div>
         </div>
         <div class="editor-row-2">
           <div class="form-field">
             <label class="form-label">예식 날짜</label>
-            <input id="edWeddingDate" class="form-input" type="date">
+            <input id="edWeddingDate" class="form-input" type="date" />
           </div>
           <div class="form-field">
             <label class="form-label">예식 시간</label>
-            <input id="edWeddingTime" class="form-input" type="time">
+            <input id="edWeddingTime" class="form-input" type="time" />
           </div>
         </div>
         <div class="form-field">
           <label class="form-label">예식장 이름 / 홀</label>
-          <input id="edVenueName" class="form-input" type="text">
+          <input id="edVenueName" class="form-input" type="text" />
         </div>
         <div class="form-field">
           <label class="form-label">예식장 주소</label>
-          <input id="edVenueAddress" class="form-input" type="text">
+          <input id="edVenueAddress" class="form-input" type="text" />
         </div>
         <div class="form-field">
           <label class="form-label">인사말 제목</label>
-          <input id="edGreetingTitle" class="form-input" type="text">
+          <input id="edGreetingTitle" class="form-input" type="text" />
         </div>
         <div class="form-field">
           <label class="form-label">인사말 내용</label>
@@ -2962,31 +2072,31 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
         <div class="editor-row-2">
           <div class="form-field">
             <label class="form-label">신랑 부모님</label>
-            <input id="edGroomParents" class="form-input" type="text" placeholder="김철수 · 이영희">
+            <input id="edGroomParents" class="form-input" type="text" placeholder="김철수 · 이영희" />
           </div>
           <div class="form-field">
             <label class="form-label">신부 부모님</label>
-            <input id="edBrideParents" class="form-input" type="text" placeholder="박정호 · 최미숙">
+            <input id="edBrideParents" class="form-input" type="text" placeholder="박정호 · 최미숙" />
           </div>
         </div>
         <div class="editor-row-2">
           <div class="form-field">
             <label class="form-label">신랑 아버지 연락처</label>
-            <input id="edGroomFatherPhone" class="form-input" type="tel" placeholder="010-0000-0000">
+            <input id="edGroomFatherPhone" class="form-input" type="tel" placeholder="010-0000-0000" />
           </div>
           <div class="form-field">
             <label class="form-label">신랑 어머니 연락처</label>
-            <input id="edGroomMotherPhone" class="form-input" type="tel" placeholder="010-0000-0000">
+            <input id="edGroomMotherPhone" class="form-input" type="tel" placeholder="010-0000-0000" />
           </div>
         </div>
         <div class="editor-row-2">
           <div class="form-field">
             <label class="form-label">신부 아버지 연락처</label>
-            <input id="edBrideFatherPhone" class="form-input" type="tel" placeholder="010-0000-0000">
+            <input id="edBrideFatherPhone" class="form-input" type="tel" placeholder="010-0000-0000" />
           </div>
           <div class="form-field">
             <label class="form-label">신부 어머니 연락처</label>
-            <input id="edBrideMotherPhone" class="form-input" type="tel" placeholder="010-0000-0000">
+            <input id="edBrideMotherPhone" class="form-input" type="tel" placeholder="010-0000-0000" />
           </div>
         </div>
       </div>
@@ -2994,26 +2104,26 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
       <!-- Tab 2: Google Forms & QR -->
       <div id="epane-google" class="editor-pane">
         <div class="editor-tip">
-          <strong>구글 폼/시트 연결 안내</strong><br>
-          1. RSVP용 구글 폼을 만들고 응답을 구글 시트에 연결하세요.<br>
-          2. 하객 스냅용 구글 폼에 [파일 업로드] 질문을 추가하세요.<br>
+          <strong>구글 폼/시트 연결 안내</strong><br />
+          1. RSVP용 구글 폼을 만들고 응답을 구글 시트에 연결하세요.<br />
+          2. 하객 스냅용 구글 폼에 [파일 업로드] 질문을 추가하세요.<br />
           3. Apps Script 웹앱 URL을 넣으면 청첩장 안에서 바로 시트로 전송됩니다.
         </div>
         <div class="form-field">
           <label class="form-label">RSVP 구글 폼 링크 (URL)</label>
-          <input id="edRsvpFormUrl" class="form-input" type="url" placeholder="https://forms.gle/...">
+          <input id="edRsvpFormUrl" class="form-input" type="url" placeholder="https://forms.gle/..." />
         </div>
         <div class="form-field">
           <label class="form-label">RSVP Apps Script 웹앱 URL (선택)</label>
-          <input id="edRsvpScriptUrl" class="form-input" type="url" placeholder="https://script.google.com/macros/s/.../exec">
+          <input id="edRsvpScriptUrl" class="form-input" type="url" placeholder="https://script.google.com/macros/s/.../exec" />
         </div>
         <div class="form-field">
           <label class="form-label">게스트스냅 Apps Script 웹앱 URL (로그인 없는 업로드)</label>
-          <input id="edSnapScriptUrl" class="form-input" type="url" placeholder="https://script.google.com/macros/s/.../exec">
+          <input id="edSnapScriptUrl" class="form-input" type="url" placeholder="https://script.google.com/macros/s/.../exec" />
         </div>
         <div class="form-field">
           <label class="form-label">게스트스냅 오픈 배지 문구</label>
-          <input id="edSnapBadge" class="form-input" type="text">
+          <input id="edSnapBadge" class="form-input" type="text" />
         </div>
         <div class="form-field">
           <label class="form-label">촬영 미션 (한 줄에 하나씩)</label>
@@ -3021,7 +2131,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
         </div>
         <div class="form-field">
           <label class="form-label">배포할 청첩장 URL (QR 코드 생성용)</label>
-          <input id="edPublicUrl" class="form-input" type="url" placeholder="https://내청첩장.netlify.app">
+          <input id="edPublicUrl" class="form-input" type="url" placeholder="https://내청첩장.netlify.app" />
         </div>
         <button id="edPreviewQrBtn" class="editor-secondary-btn" style="width:100%;">입력한 주소로 QR 코드 확인</button>
       </div>
@@ -3030,77 +2140,11 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
       <div id="epane-account" class="editor-pane">
         <div class="form-field">
           <label class="form-label" style="color:var(--groom);">신랑측 계좌 (은행 / 계좌번호 / 예금주)</label>
-          <div id="edGroomAccounts">
-        <div class="editor-account-card">
-          <div class="editor-row-2" style="margin-bottom:6px;">
-            <input class="form-input" data-aside="groom" data-aidx="0" data-afield="role" value="신랑" placeholder="구분">
-            <input class="form-input" data-aside="groom" data-aidx="0" data-afield="holder" value="김진현" placeholder="예금주">
-          </div>
-          <div class="editor-row-2">
-            <input class="form-input" data-aside="groom" data-aidx="0" data-afield="bank" value="은행명" placeholder="은행">
-            <input class="form-input" data-aside="groom" data-aidx="0" data-afield="number" value="계좌번호를 입력해 주세요" placeholder="계좌번호">
-          </div>
-        </div>
-      
-        <div class="editor-account-card">
-          <div class="editor-row-2" style="margin-bottom:6px;">
-            <input class="form-input" data-aside="groom" data-aidx="1" data-afield="role" value="신랑 혼주" placeholder="구분">
-            <input class="form-input" data-aside="groom" data-aidx="1" data-afield="holder" value="김종일" placeholder="예금주">
-          </div>
-          <div class="editor-row-2">
-            <input class="form-input" data-aside="groom" data-aidx="1" data-afield="bank" value="은행명" placeholder="은행">
-            <input class="form-input" data-aside="groom" data-aidx="1" data-afield="number" value="계좌번호를 입력해 주세요" placeholder="계좌번호">
-          </div>
-        </div>
-      
-        <div class="editor-account-card">
-          <div class="editor-row-2" style="margin-bottom:6px;">
-            <input class="form-input" data-aside="groom" data-aidx="2" data-afield="role" value="신랑 혼주" placeholder="구분">
-            <input class="form-input" data-aside="groom" data-aidx="2" data-afield="holder" value="박단희" placeholder="예금주">
-          </div>
-          <div class="editor-row-2">
-            <input class="form-input" data-aside="groom" data-aidx="2" data-afield="bank" value="은행명" placeholder="은행">
-            <input class="form-input" data-aside="groom" data-aidx="2" data-afield="number" value="계좌번호를 입력해 주세요" placeholder="계좌번호">
-          </div>
-        </div>
-      </div>
+          <div id="edGroomAccounts"></div>
         </div>
         <div class="form-field">
           <label class="form-label" style="color:var(--bride);">신부측 계좌 (은행 / 계좌번호 / 예금주)</label>
-          <div id="edBrideAccounts">
-        <div class="editor-account-card">
-          <div class="editor-row-2" style="margin-bottom:6px;">
-            <input class="form-input" data-aside="bride" data-aidx="0" data-afield="role" value="신부" placeholder="구분">
-            <input class="form-input" data-aside="bride" data-aidx="0" data-afield="holder" value="김윤지" placeholder="예금주">
-          </div>
-          <div class="editor-row-2">
-            <input class="form-input" data-aside="bride" data-aidx="0" data-afield="bank" value="은행명" placeholder="은행">
-            <input class="form-input" data-aside="bride" data-aidx="0" data-afield="number" value="계좌번호를 입력해 주세요" placeholder="계좌번호">
-          </div>
-        </div>
-      
-        <div class="editor-account-card">
-          <div class="editor-row-2" style="margin-bottom:6px;">
-            <input class="form-input" data-aside="bride" data-aidx="1" data-afield="role" value="신부 혼주" placeholder="구분">
-            <input class="form-input" data-aside="bride" data-aidx="1" data-afield="holder" value="김형우" placeholder="예금주">
-          </div>
-          <div class="editor-row-2">
-            <input class="form-input" data-aside="bride" data-aidx="1" data-afield="bank" value="은행명" placeholder="은행">
-            <input class="form-input" data-aside="bride" data-aidx="1" data-afield="number" value="계좌번호를 입력해 주세요" placeholder="계좌번호">
-          </div>
-        </div>
-      
-        <div class="editor-account-card">
-          <div class="editor-row-2" style="margin-bottom:6px;">
-            <input class="form-input" data-aside="bride" data-aidx="2" data-afield="role" value="신부 혼주" placeholder="구분">
-            <input class="form-input" data-aside="bride" data-aidx="2" data-afield="holder" value="이세연" placeholder="예금주">
-          </div>
-          <div class="editor-row-2">
-            <input class="form-input" data-aside="bride" data-aidx="2" data-afield="bank" value="은행명" placeholder="은행">
-            <input class="form-input" data-aside="bride" data-aidx="2" data-afield="number" value="계좌번호를 입력해 주세요" placeholder="계좌번호">
-          </div>
-        </div>
-      </div>
+          <div id="edBrideAccounts"></div>
         </div>
         <div class="form-field">
           <label class="form-label">지하철 안내</label>
@@ -3117,111 +2161,15 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
       </div>
 
       <!-- Tab 4: Photos & Settings -->
-      <div id="epane-media" class="editor-pane active">
+      <div id="epane-media" class="editor-pane">
         <div class="form-field">
           <label class="form-label">메인 히어로 사진 교체</label>
-          <input id="edHeroFile" class="form-input" type="file" accept="image/*">
+          <input id="edHeroFile" class="form-input" type="file" accept="image/*" />
         </div>
         <div class="form-field">
-          <label class="form-label">갤러리 사진 관리 (<span id="edGalleryCount">24 / 24장</span> · 최대 15장)</label>
-          <div id="edGalleryGrid" class="editor-photo-grid">
-            <div class="editor-photo-item">
-              <img src="images/01.jpg" alt="사진 1">
-              <button class="editor-photo-del" data-delphoto="0" aria-label="사진 삭제">✕</button>
-            </div>
-            <div class="editor-photo-item">
-              <img src="images/02.jpg" alt="사진 2">
-              <button class="editor-photo-del" data-delphoto="1" aria-label="사진 삭제">✕</button>
-            </div>
-            <div class="editor-photo-item">
-              <img src="images/03.jpg" alt="사진 3">
-              <button class="editor-photo-del" data-delphoto="2" aria-label="사진 삭제">✕</button>
-            </div>
-            <div class="editor-photo-item">
-              <img src="images/04.jpg" alt="사진 4">
-              <button class="editor-photo-del" data-delphoto="3" aria-label="사진 삭제">✕</button>
-            </div>
-            <div class="editor-photo-item">
-              <img src="images/05.jpg" alt="사진 5">
-              <button class="editor-photo-del" data-delphoto="4" aria-label="사진 삭제">✕</button>
-            </div>
-            <div class="editor-photo-item">
-              <img src="images/06.jpg" alt="사진 6">
-              <button class="editor-photo-del" data-delphoto="5" aria-label="사진 삭제">✕</button>
-            </div>
-            <div class="editor-photo-item">
-              <img src="images/07.jpg" alt="사진 7">
-              <button class="editor-photo-del" data-delphoto="6" aria-label="사진 삭제">✕</button>
-            </div>
-            <div class="editor-photo-item">
-              <img src="images/08.jpg" alt="사진 8">
-              <button class="editor-photo-del" data-delphoto="7" aria-label="사진 삭제">✕</button>
-            </div>
-            <div class="editor-photo-item">
-              <img src="images/09.jpg" alt="사진 9">
-              <button class="editor-photo-del" data-delphoto="8" aria-label="사진 삭제">✕</button>
-            </div>
-            <div class="editor-photo-item">
-              <img src="images/10.jpg" alt="사진 10">
-              <button class="editor-photo-del" data-delphoto="9" aria-label="사진 삭제">✕</button>
-            </div>
-            <div class="editor-photo-item">
-              <img src="images/11.jpg" alt="사진 11">
-              <button class="editor-photo-del" data-delphoto="10" aria-label="사진 삭제">✕</button>
-            </div>
-            <div class="editor-photo-item">
-              <img src="images/12.jpg" alt="사진 12">
-              <button class="editor-photo-del" data-delphoto="11" aria-label="사진 삭제">✕</button>
-            </div>
-            <div class="editor-photo-item">
-              <img src="images/13.jpg" alt="사진 13">
-              <button class="editor-photo-del" data-delphoto="12" aria-label="사진 삭제">✕</button>
-            </div>
-            <div class="editor-photo-item">
-              <img src="images/14.jpg" alt="사진 14">
-              <button class="editor-photo-del" data-delphoto="13" aria-label="사진 삭제">✕</button>
-            </div>
-            <div class="editor-photo-item">
-              <img src="images/15.jpg" alt="사진 15">
-              <button class="editor-photo-del" data-delphoto="14" aria-label="사진 삭제">✕</button>
-            </div>
-            <div class="editor-photo-item">
-              <img src="images/16.jpg" alt="사진 16">
-              <button class="editor-photo-del" data-delphoto="15" aria-label="사진 삭제">✕</button>
-            </div>
-            <div class="editor-photo-item">
-              <img src="images/17.jpg" alt="사진 17">
-              <button class="editor-photo-del" data-delphoto="16" aria-label="사진 삭제">✕</button>
-            </div>
-            <div class="editor-photo-item">
-              <img src="images/18.jpg" alt="사진 18">
-              <button class="editor-photo-del" data-delphoto="17" aria-label="사진 삭제">✕</button>
-            </div>
-            <div class="editor-photo-item">
-              <img src="images/19.jpg" alt="사진 19">
-              <button class="editor-photo-del" data-delphoto="18" aria-label="사진 삭제">✕</button>
-            </div>
-            <div class="editor-photo-item">
-              <img src="images/20.jpg" alt="사진 20">
-              <button class="editor-photo-del" data-delphoto="19" aria-label="사진 삭제">✕</button>
-            </div>
-            <div class="editor-photo-item">
-              <img src="images/21.jpg" alt="사진 21">
-              <button class="editor-photo-del" data-delphoto="20" aria-label="사진 삭제">✕</button>
-            </div>
-            <div class="editor-photo-item">
-              <img src="images/22.jpg" alt="사진 22">
-              <button class="editor-photo-del" data-delphoto="21" aria-label="사진 삭제">✕</button>
-            </div>
-            <div class="editor-photo-item">
-              <img src="images/23.jpg" alt="사진 23">
-              <button class="editor-photo-del" data-delphoto="22" aria-label="사진 삭제">✕</button>
-            </div>
-            <div class="editor-photo-item">
-              <img src="images/24.jpg" alt="사진 24">
-              <button class="editor-photo-del" data-delphoto="23" aria-label="사진 삭제">✕</button>
-            </div></div>
-          <input id="edGalleryFiles" class="form-input" type="file" accept="image/*" multiple="">
+          <label class="form-label">갤러리 사진 관리 (<span id="edGalleryCount">6 / 15장</span> · 최대 15장)</label>
+          <div id="edGalleryGrid" class="editor-photo-grid"></div>
+          <input id="edGalleryFiles" class="form-input" type="file" accept="image/*" multiple />
         </div>
         <div class="form-field">
           <label class="form-label">내보내기 시 플로팅 [편집] 버튼 표시</label>
@@ -3240,7 +2188,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
   </aside>
 
   <!-- Toast -->
-  <div id="toast" class="toast">편집된 index.html 파일을 다운로드했습니다.</div>
+  <div id="toast" class="toast"></div>
 
   <script>
     /* =====================================================================
@@ -3249,127 +2197,98 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
        또는 사이트 우측 하단 [편집] 버튼 / 주소 뒤 ?edit=1 로 편하게 수정하세요.
        ===================================================================== */
     const DEFAULT_CONFIG = {
-  "groom": {
-    "name": "김진현",
-    "shortName": "김진현",
-    "enName": "Minjun",
-    "parents": "김종일 · 박단희",
-    "relation": "아들",
-    "phone": "010-0000-0001",
-    "fatherPhone": "010-0000-0002",
-    "motherPhone": "010-0000-0003"
-  },
-  "bride": {
-    "name": "김윤지",
-    "shortName": "김윤지",
-    "enName": "Seoyeon",
-    "parents": "김형우 · 이세연",
-    "relation": "딸",
-    "phone": "010-0000-0011",
-    "fatherPhone": "010-0000-0012",
-    "motherPhone": "010-0000-0013"
-  },
-  "weddingDate": "2027-04-25",
-  "weddingTime": "12:30",
-  "venue": {
-    "name": "퀸벨호텔 3층 프라임홀",
-    "shortName": "퀸벨호텔",
-    "address": "대구광역시 동구 동촌로 200",
-    "lat": 35.88241,
-    "lng": 128.662109
-  },
-  "splashText": "결혼합니다",
-  "heroScriptText": "Happy wedding day",
-  "greetingTitle": "초대합니다.",
-  "greetingBody": "우연처럼 시작된 만남이\n서로의 평생을 약속하는 인연이 되었습니다.\n\n새로운 출발을 약속하는 자리에\n소중한 분들을 모시고자 합니다.\n\n귀한 걸음으로 함께해 주시면 감사하겠습니다.",
-  "transport": {
-    "parking": "제1주차장: 동구 동촌로 200, 퀸벨호텔\n제2주차장: 동구 방촌동 822-2, 주차 후 셔틀버스 탑승\n5분 간격으로 셔틀버스 운행",
-    "subway": "1호선 해안역 하차 후 3번 출구\n대경선 동대구역 하차 후 대중교통 이용",
-    "bus": "618, 719, 805, 818, 836, 동구1, 동구3\n퀸벨호텔 앞 또는 퀸벨호텔 건너 정류장 하차",
-    "train": "동대구역 하차 후 대중교통 이용"
-  },
-  "groomAccounts": [
-    {
-      "role": "신랑",
-      "holder": "김진현",
-      "bank": "은행명",
-      "number": "계좌번호를 입력해 주세요"
-    },
-    {
-      "role": "신랑 혼주",
-      "holder": "김종일",
-      "bank": "은행명",
-      "number": "계좌번호를 입력해 주세요"
-    },
-    {
-      "role": "신랑 혼주",
-      "holder": "박단희",
-      "bank": "은행명",
-      "number": "계좌번호를 입력해 주세요"
-    }
-  ],
-  "brideAccounts": [
-    {
-      "role": "신부",
-      "holder": "김윤지",
-      "bank": "은행명",
-      "number": "계좌번호를 입력해 주세요"
-    },
-    {
-      "role": "신부 혼주",
-      "holder": "김형우",
-      "bank": "은행명",
-      "number": "계좌번호를 입력해 주세요"
-    },
-    {
-      "role": "신부 혼주",
-      "holder": "이세연",
-      "bank": "은행명",
-      "number": "계좌번호를 입력해 주세요"
-    }
-  ],
-  "google": {
-    "rsvpFormUrl": "",
-    "rsvpScriptUrl": "https://script.google.com/macros/s/AKfycbyUPFHo5dQ6hPiBu_YqWNvPZ4nBWiFMk7j8GCU2Klm3yyyezpRtoUKTMxPfRclbguR0/exec",
-    "snapScriptUrl": "https://script.google.com/macros/s/AKfycbzj1boUoWpFiQM5-ajpWcJayGS5x_A7qlVb2s0HRjzfLJzErgcfX2EaP-s63SXkJC1Y/exec",
-    "snapUploadUrl": "",
-    "publicUrl": "https://younjinhyeon.github.io/younjinhyeon",
-    "kakaoJsKey": ""
-  },
-  "guestSnap": {
-    "openBadge": "예식 당일 업로드",
-    "desc": "하객분들의 시선으로 담은 따뜻한 사진과 영상을\n마음껏 나눠주시면 감사하겠습니다.",
-    "missions": []
-  },
-  "heroPhoto": "images/hero.jpg",
-  "galleryPhotos": [
-    "images/01.jpg",
-    "images/02.jpg",
-    "images/03.jpg",
-    "images/04.jpg",
-    "images/05.jpg",
-    "images/06.jpg",
-    "images/07.jpg",
-    "images/08.jpg",
-    "images/09.jpg",
-    "images/10.jpg",
-    "images/11.jpg",
-    "images/12.jpg",
-    "images/13.jpg",
-    "images/14.jpg",
-    "images/15.jpg",
-    "images/16.jpg",
-    "images/17.jpg",
-    "images/18.jpg",
-    "images/19.jpg",
-    "images/20.jpg",
-    "images/21.jpg",
-    "images/22.jpg",
-    "images/23.jpg",
-    "images/24.jpg"
-  ],
-  "showEditButton": false
-};
+      groom: {
+        name: "김진현",
+        shortName: "김진현",
+        enName: "Minjun",
+        parents: "김종일 · 박단희",
+        relation: "아들",
+        phone: "010-0000-0001",
+        fatherPhone: "010-8591-7122",
+        motherPhone: "010-9522-7122"
+      },
+      bride: {
+        name: "김윤지",
+        shortName: "김윤지",
+        enName: "Seoyeon",
+        parents: "김형우 · 이세연",
+        relation: "딸",
+        phone: "010-0000-0011",
+        fatherPhone: "010-3800-4379",
+        motherPhone: "010-6504-4985"
+      },
+      weddingDate: "2027-04-25", // YYYY-MM-DD
+      weddingTime: "12:30",      // HH:mm (24시간 형식)
+      venue: {
+        name: "퀸벨호텔 3층 프라임홀",
+        shortName: "퀸벨호텔",
+        address: "대구광역시 동구 동촌로 200",
+        lat: 35.882410,
+        lng: 128.662109
+      },
+      splashText: "결혼합니다",
+      heroScriptText: "Happy wedding day",
+      greetingTitle: "초대합니다.",
+      greetingBody:
+        "우연처럼 시작된 만남이\n서로의 평생을 약속하는 인연이 되었습니다.\n\n새로운 출발을 약속하는 자리에\n소중한 분들을 모시고자 합니다.\n\n귀한 걸음으로 함께해 주시면 감사하겠습니다.",
+      transport: {
+        parking: "제1주차장: 동구 동촌로 200, 퀸벨호텔\n제2주차장: 동구 방촌동 822-2, 주차 후 셔틀버스 탑승\n5분 간격으로 셔틀버스 운행",
+        subway: "1호선 해안역 하차 후 3번 출구\n대경선 동대구역 하차 후 대중교통 이용",
+        bus: "618, 719, 805, 818, 836, 동구1, 동구3\n퀸벨호텔 앞 또는 퀸벨호텔 건너 정류장 하차",
+        train: "동대구역 하차 후 대중교통 이용"
+      },
+      groomAccounts: [
+        { role: "신랑", holder: "김진현", bank: "NH농협", number: "302-2125-8444-51" },
+        { role: "신랑 혼주", holder: "김종일", bank: "우리은행", number: "175-062827-12-001" },
+        { role: "신랑 혼주", holder: "박단희", bank: "NH농협", number: "735089-52-175559" }
+      ],
+      brideAccounts: [
+        { role: "신부", holder: "김윤지", bank: "iM뱅크", number: "508-10-237699-2" },
+        { role: "신부 혼주", holder: "김형우", bank: "iM뱅크", number: "006-08-189266" },
+        { role: "신부 혼주", holder: "이세연", bank: "iM뱅크", number: "166-13-072823" }
+      ],
+      google: {
+        rsvpFormUrl: "",       // 예: "https://forms.gle/..."
+        rsvpScriptUrl: "https://script.google.com/macros/s/AKfycbyUPFHo5dQ6hPiBu_YqWNvPZ4nBWiFMk7j8GCU2Klm3yyyezpRtoUKTMxPfRclbguR0/exec",     // 선택: Google Apps Script 웹앱 URL (시트 직접 전송)
+        snapScriptUrl: "https://script.google.com/macros/s/AKfycbzj1boUoWpFiQM5-ajpWcJayGS5x_A7qlVb2s0HRjzfLJzErgcfX2EaP-s63SXkJC1Y/exec",     // 로그인 없는 구글 드라이브 업로드용 Apps Script 웹앱 URL
+        snapUploadUrl: "",     // (선택) 기존 구글 폼 링크
+        publicUrl: "https://younjinhyeon.github.io/younjinhyeon",         // 배포 후 실제 URL (QR 코드 생성용)
+        kakaoJsKey: ""         // 선택: 카카오 디벨로퍼스 JavaScript 키 (카카오내비 iOS/안드로이드 공식 연동)
+      },
+      guestSnap: {
+        openBadge: "예식 당일 업로드",
+        desc: "하객분들의 시선으로 담은 따뜻한 사진과 영상을\n마음껏 나눠주시면 감사하겠습니다.",
+        missions: []
+      },
+      heroPhoto: "images/hero.jpg",
+      galleryPhotos: [
+        "images/01.jpg",
+        "images/02.jpg",
+        "images/03.jpg",
+        "images/04.jpg",
+        "images/05.jpg",
+        "images/06.jpg",
+        "images/07.jpg",
+        "images/08.jpg",
+        "images/09.jpg",
+        "images/10.jpg",
+        "images/11.jpg",
+        "images/12.jpg",
+        "images/13.jpg",
+        "images/14.jpg",
+        "images/15.jpg",
+        "images/16.jpg",
+        "images/17.jpg",
+        "images/18.jpg",
+        "images/19.jpg",
+        "images/20.jpg",
+        "images/21.jpg",
+        "images/22.jpg",
+        "images/23.jpg",
+        "images/24.jpg"
+      ],
+      showEditButton: false
+    };
     /* ========================== 설정 영역 끝 ========================== */
 
     const STORAGE_KEY = "wedding_invite_custom_config_v12_upload";
@@ -4717,5 +3636,5 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
       setTimeout(openEditor, 1600);
     }
   </script>
-
-</body></html>
+</body>
+</html>
