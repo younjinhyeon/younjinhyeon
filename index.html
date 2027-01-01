@@ -2398,7 +2398,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
 </head>
 <body>
   <!-- Sticky Header -->
-  <header id="stickyHeader" class="sticky-header">
+  <header id="stickyHeader" class="sticky-header visible">
     <button id="menuOpenBtn" class="icon-btn" aria-label="메뉴 열기">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
         <line x1="4" y1="7" x2="20" y2="7"></line>
@@ -2652,7 +2652,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
         <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
       </svg>
     </button>
-    <button id="fabTopBtn" class="fab-circle top-btn" aria-label="맨 위로 이동">
+    <button id="fabTopBtn" class="fab-circle top-btn visible" aria-label="맨 위로 이동">
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <polyline points="18 15 12 9 6 15"></polyline>
       </svg>
@@ -3240,7 +3240,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
   </aside>
 
   <!-- Toast -->
-  <div id="toast" class="toast"></div>
+  <div id="toast" class="toast">편집된 index.html 파일을 다운로드했습니다.</div>
 
   <script>
     /* =====================================================================
@@ -3713,22 +3713,48 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
       });
     }
 
+    function createGalleryThumbEl(src, i) {
+      const btn = document.createElement("button");
+      btn.className = "gallery-thumb";
+      btn.setAttribute("data-gidx", String(i));
+      btn.setAttribute("aria-label", `사진 ${i + 1} 크게 보기`);
+      const img = document.createElement("img");
+      img.src = src;
+      img.alt = `웨딩 갤러리 사진 ${i + 1}`;
+      img.decoding = "async";
+      btn.appendChild(img);
+      btn.addEventListener("click", () => openLightbox(i));
+      return btn;
+    }
+
     function paintGallery(photos) {
       const grid = document.getElementById("galleryGrid");
       const moreBtn = document.getElementById("galleryMoreBtn");
       const total = photos.length;
       const visibleCount = showAllGallery ? total : Math.min(9, total);
-      let html = "";
-      for (let i = 0; i < visibleCount; i++) {
-        html += `
-          <button class="gallery-thumb" data-gidx="${i}" aria-label="사진 ${i + 1} 크게 보기">
-            <img src="${photos[i]}" alt="웨딩 갤러리 사진 ${i + 1}" loading="lazy" />
-          </button>`;
+      const existingCount = grid.querySelectorAll(".gallery-thumb").length;
+
+      // Only rebuild from scratch if the photo source list itself changed
+      const currentKey = grid.getAttribute("data-gallery-key") || "";
+      const nextKey = photos.join("|");
+      if (currentKey !== nextKey) {
+        grid.innerHTML = "";
+        grid.setAttribute("data-gallery-key", nextKey);
+        for (let i = 0; i < visibleCount; i++) {
+          grid.appendChild(createGalleryThumbEl(photos[i], i));
+        }
+      } else if (visibleCount > existingCount) {
+        // Expand in place: keep existing photos untouched so nothing flashes
+        for (let i = existingCount; i < visibleCount; i++) {
+          grid.appendChild(createGalleryThumbEl(photos[i], i));
+        }
+      } else if (visibleCount < existingCount) {
+        // Collapse in place: remove only the extra items
+        while (grid.children.length > visibleCount) {
+          grid.removeChild(grid.lastChild);
+        }
       }
-      grid.innerHTML = html;
-      grid.querySelectorAll("[data-gidx]").forEach(btn => {
-        btn.addEventListener("click", () => openLightbox(Number(btn.getAttribute("data-gidx"))));
-      });
+
       if (total > 9) {
         moreBtn.style.display = "inline-flex";
         moreBtn.textContent = showAllGallery ? "접기 ⌃" : "더 보기 ⌄";
