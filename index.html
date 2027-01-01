@@ -1782,9 +1782,6 @@
 
       <!-- 9. Footer -->
       <footer class="footer">
-        <div class="footer-actions">
-          <button id="footerShareBtn" class="footer-chip">링크 복사</button>
-        </div>
       </footer>
     </main>
   </div>
@@ -3498,11 +3495,25 @@
     });
 
     // QR & Share
-    document.getElementById("fabShareBtn").addEventListener("click", renderQrModal);
-    document.getElementById("footerShareBtn").addEventListener("click", () => {
-      copyText((config.google.publicUrl || "").trim() || window.location.href, "청첩장 링크가 복사되었습니다.");
+    document.getElementById("fabShareBtn").addEventListener("click", async () => {
+      const shareUrl = (config.google && config.google.publicUrl) || window.location.href;
+      const shareData = {
+        title: "김진현 김윤지 결혼합니다.",
+        text: "2027년 4월 25일 일요일 오후 12시 30분\n퀸벨호텔 3층 프라임홀",
+        url: shareUrl
+      };
+      if (navigator.share) {
+        try {
+          await navigator.share(shareData);
+          return;
+        } catch (err) {
+          // User canceled share sheet — do nothing
+          if (err && err.name === "AbortError") return;
+        }
+      }
+      copyText(shareUrl, "청첩장 링크가 복사되었습니다.");
     });
-    document.getElementById("copyShareUrlBtn").addEventListener("click", () => {
+document.getElementById("copyShareUrlBtn").addEventListener("click", () => {
       copyText((config.google.publicUrl || "").trim() || window.location.href, "청첩장 링크가 복사되었습니다.");
     });
     document.getElementById("downloadQrBtn").addEventListener("click", () => {
